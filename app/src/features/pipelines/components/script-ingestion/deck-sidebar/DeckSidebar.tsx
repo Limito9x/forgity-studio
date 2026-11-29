@@ -1,6 +1,5 @@
 import { useState, useMemo, useRef } from "react";
-import { Search, Plus, AlertTriangle, Layers } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { Search, Plus, AlertTriangle, Layers, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SlideThumbnailCard } from "./SlideThumbnailCard";
@@ -52,12 +51,15 @@ export function DeckSidebar({
           return false;
 
         // Search query
-        if (!search.trim()) return true;
-        const query = search.toLowerCase();
+        const query = search.trim().toLowerCase();
+        if (!query) return true;
         return (
           node.fileName?.toLowerCase().includes(query) ||
           node.suggestedLabel?.toLowerCase().includes(query) ||
-          node.key?.toLowerCase().includes(query)
+          node.suggestedName?.toLowerCase().includes(query) ||
+          node.key?.toLowerCase().includes(query) ||
+          node.executor?.toLowerCase().includes(query) ||
+          node.description?.toLowerCase().includes(query)
         );
       });
   }, [nodes, filterType, search]);
@@ -106,13 +108,25 @@ export function DeckSidebar({
 
         {/* Search Input */}
         <div className="relative">
-          <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
-          <Input
+          <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+          <input
+            type="text"
             placeholder="Search scripts..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="h-8 pl-8 text-xs bg-background/60"
+            onKeyDown={(e) => e.stopPropagation()}
+            className="h-8 w-full min-w-0 rounded-md border border-input bg-background/60 pl-8 pr-7 py-1 text-xs text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
+              className="absolute right-2 top-2 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Filter Pills */}

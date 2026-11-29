@@ -53,6 +53,8 @@ Trước khi bắt đầu bất kỳ tác vụ nào, hãy đọc và tuân thủ
 
 > **QUYẾT ĐỊNH KIẾN TRÚC:** Xem tại docs/adr
 
+> **HỆ THỐNG MODULAR WARDROBE (DAZ → Blender → UE 5.8):** Xem tại [docs/wardrobe-pipeline-notes.md](./docs/wardrobe-pipeline-notes.md)
+
 > **PLAYBOOKS**: Xem tại .agents/playbooks
 
 > **QUY TẮC LƯU TRỮ & TRA CỨU:**
