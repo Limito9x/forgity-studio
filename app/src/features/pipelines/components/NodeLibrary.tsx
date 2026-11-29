@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useDeferredValue } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { useNodePalette, usePipelineNodeMutations } from "../hooks/usePipelines";
 import { useNodeLibraryTable } from "../hooks/useNodeLibraryTable";
 import { NodeLibraryTable } from "./NodeLibraryTable";
@@ -46,8 +46,7 @@ export function NodeLibrary({ projectId }: NodeLibraryProps) {
   const [activeScopeTab, setActiveScopeTab] = useState<"custom" | "builtin">("custom");
 
   const [search, setSearch] = useState("");
-  const deferredSearch = useDeferredValue(search);
-  const isSearching = search !== deferredSearch;
+  const isSearching = false;
 
   const [guidelinesOpen, setGuidelinesOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
@@ -90,7 +89,7 @@ export function NodeLibrary({ projectId }: NodeLibraryProps) {
   }, [validNodes, activeScopeTab]);
 
   const filteredNodes = useMemo(() => {
-    const q = deferredSearch.trim().toLowerCase();
+    const q = search.trim().toLowerCase();
     const isAll = selectedCategory === "All";
 
     return validNodes.filter((node) => {
@@ -107,10 +106,11 @@ export function NodeLibrary({ projectId }: NodeLibraryProps) {
         node.label?.toLowerCase().includes(q) ||
         node.key?.toLowerCase().includes(q) ||
         node.category?.toLowerCase().includes(q) ||
-        node.executor?.toLowerCase().includes(q)
+        node.executor?.toLowerCase().includes(q) ||
+        node.description?.toLowerCase().includes(q)
       );
     });
-  }, [validNodes, deferredSearch, selectedCategory, activeScopeTab]);
+  }, [validNodes, search, selectedCategory, activeScopeTab]);
 
   const handleDelete = useCallback(
     async (node: NodePaletteItemDto) => {
@@ -141,6 +141,10 @@ export function NodeLibrary({ projectId }: NodeLibraryProps) {
     onEdit: handleEdit,
     onDelete: handleDelete,
   });
+
+  useEffect(() => {
+    table.setPageIndex(0);
+  }, [search, selectedCategory, activeScopeTab, table]);
 
   const handleBulkDelete = async () => {
     const ids = selectedNodes.map((n) => n.id).filter(Boolean) as string[];

@@ -82,7 +82,15 @@ export function WorkspaceHeader({
                   className="border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400 gap-1 text-[10px] font-semibold"
                 >
                   <RotateCcw className="size-2.5" />
-                  Modify Existing Node
+                  Modified
+                </Badge>
+              ) : node.localStatus === "unchanged" ? (
+                <Badge
+                  variant="outline"
+                  className="border-border bg-muted/50 text-muted-foreground gap-1 text-[10px] font-semibold"
+                >
+                  <CheckCircle2 className="size-2.5 text-emerald-500" />
+                  Synced
                 </Badge>
               ) : (
                 <Badge

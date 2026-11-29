@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
+import { X } from "lucide-react";
 import type { NodePaletteItemDto } from "@/features/pipelines/types/pipelineGraphTypes";
 import { usePipelineWorkspaceOptional } from "../../context/PipelineWorkspaceContext";
 
@@ -31,15 +32,19 @@ export function ContextMenuPalette({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Auto-focus input when opened
+  const posX = position?.x ?? null;
+  const posY = position?.y ?? null;
+
+  // Auto-focus input when opened at a new position
   useEffect(() => {
-    if (position) {
+    if (posX !== null && posY !== null) {
       setSearch("");
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         inputRef.current?.focus();
       }, 50);
+      return () => clearTimeout(timer);
     }
-  }, [position]);
+  }, [posX, posY]);
 
   // Click outside to close
   useEffect(() => {
@@ -112,7 +117,9 @@ export function ContextMenuPalette({
       (item) =>
         item.label.toLowerCase().includes(q) ||
         item.key.toLowerCase().includes(q) ||
-        (item.category && item.category.toLowerCase().includes(q))
+        (item.category && item.category.toLowerCase().includes(q)) ||
+        (item.executor && item.executor.toLowerCase().includes(q)) ||
+        (item.description && item.description.toLowerCase().includes(q))
     );
   }, [paletteItems, executorParam, search, currentPipelineId, isComponentPipe]);
 
@@ -134,9 +141,31 @@ export function ContextMenuPalette({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") return;
+            e.stopPropagation();
+            if (e.key === "Enter" && filteredItems.length > 0) {
+              e.preventDefault();
+              onSelect(filteredItems[0]);
+              onClose();
+            }
+          }}
           placeholder="Search actions or scripts..."
-          className="w-full h-8 px-3 text-xs bg-muted/60 border border-border/60 rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          className="w-full h-8 pl-3 pr-7 text-xs bg-muted/60 border border-border/60 rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
         />
+        {search && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch("");
+              inputRef.current?.focus();
+            }}
+            aria-label="Clear search"
+            className="absolute right-2 top-2 text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
       </div>
 
       {/* Content list */}
