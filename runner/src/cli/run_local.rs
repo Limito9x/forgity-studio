@@ -269,6 +269,7 @@ pub async fn run_worker(config_override: Option<&Path>) -> Result<()> {
     let data_dir = crate::cli::daemon::get_daemon_data_dir();
     let _ = std::fs::write(data_dir.join("dcc-sessions.json"), "[]");
     let dcc_pool = Arc::new(DccPool::new(data_dir));
+    dcc_pool.set_emit_stdout(true);
     let active_stages = Arc::new(ActiveStageManager::new());
     let cancels: Arc<TokioMutex<HashMap<String, CancellationToken>>> =
         Arc::new(TokioMutex::new(HashMap::new()));

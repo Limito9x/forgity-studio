@@ -14,6 +14,17 @@ export interface SplitPinsResult {
   showExecOut: boolean;
 }
 
+function isExecLikePin(p: any): boolean {
+  const idLower = String(p?.id || "").trim().toLowerCase();
+  return (
+    p?.kind === PinKind.Exec ||
+    p?.kind === 1 ||
+    idLower === "exec_in" ||
+    idLower === "exec_out" ||
+    idLower === "exec"
+  );
+}
+
 export function useSplitPins(
   inputs?: PinDefinition[],
   outputs?: PinDefinition[],
@@ -39,20 +50,24 @@ export function useSplitPins(
         kind: PinKind.Exec,
         isRequired: false,
       }));
-      const dataInputs: PinDefinition[] = (definition.dataInputs ?? inputs ?? []).map((p: any) => ({
-        ...p,
-        name: p.name || p.label || p.id,
-        direction: "Input",
-        kind: PinKind.Data,
-        primitiveType: p.dataType || p.primitiveType || "String",
-      }));
-      const dataOutputs: PinDefinition[] = (definition.dataOutputs ?? outputs ?? []).map((p: any) => ({
-        ...p,
-        name: p.name || p.label || p.id,
-        direction: "Output",
-        kind: PinKind.Data,
-        primitiveType: p.dataType || p.primitiveType || "String",
-      }));
+      const dataInputs: PinDefinition[] = (definition.dataInputs ?? inputs ?? [])
+        .filter((p: any) => !isExecLikePin(p))
+        .map((p: any) => ({
+          ...p,
+          name: p.name || p.label || p.id,
+          direction: "Input",
+          kind: PinKind.Data,
+          primitiveType: p.dataType || p.primitiveType || "String",
+        }));
+      const dataOutputs: PinDefinition[] = (definition.dataOutputs ?? outputs ?? [])
+        .filter((p: any) => !isExecLikePin(p))
+        .map((p: any) => ({
+          ...p,
+          name: p.name || p.label || p.id,
+          direction: "Output",
+          kind: PinKind.Data,
+          primitiveType: p.dataType || p.primitiveType || "String",
+        }));
 
       return {
         execInputs,
@@ -67,10 +82,10 @@ export function useSplitPins(
     const rawInputs = inputs ?? [];
     const rawOutputs = outputs ?? [];
 
-    const execInputs = rawInputs.filter((p) => p.kind === PinKind.Exec || (p.kind as any) === 1 || p.id === "exec_in" || p.id === "exec");
-    const execOutputs = rawOutputs.filter((p) => p.kind === PinKind.Exec || (p.kind as any) === 1 || p.id === "exec_out" || p.id === "exec");
-    const dataInputs = rawInputs.filter((p) => p.kind !== PinKind.Exec && (p.kind as any) !== 1 && p.id !== "exec_in" && p.id !== "exec");
-    const dataOutputs = rawOutputs.filter((p) => p.kind !== PinKind.Exec && (p.kind as any) !== 1 && p.id !== "exec_out" && p.id !== "exec");
+    const execInputs = rawInputs.filter((p) => isExecLikePin(p));
+    const execOutputs = rawOutputs.filter((p) => isExecLikePin(p));
+    const dataInputs = rawInputs.filter((p) => !isExecLikePin(p));
+    const dataOutputs = rawOutputs.filter((p) => !isExecLikePin(p));
 
     const isPureOrConstant =
       definition?.viewVariant === "Constant" ||

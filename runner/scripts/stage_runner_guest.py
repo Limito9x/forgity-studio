@@ -479,9 +479,13 @@ def main():
             inline_source = step.get("inline_source") or step.get("inlineSource")
             try:
                 import types
-                sys.argv = [f"<cloud:{step_name}>"]
+                script_dir = os.path.dirname(os.path.abspath(script_path)) if script_path else ""
+                if script_dir and os.path.isdir(script_dir) and script_dir not in sys.path:
+                    sys.path.insert(0, script_dir)
+                resolved_file = script_path if (script_path and os.path.isdir(script_dir)) else f"<cloud:{step_name}>"
+                sys.argv = [resolved_file]
                 module = types.ModuleType(f"cloud_step_{idx}")
-                module.__file__ = f"<cloud:{step_name}>"
+                module.__file__ = resolved_file
                 exec(compile(inline_source, module.__file__, "exec"), module.__dict__)
                 res = call_script_main(module, step_inputs, module.__file__)
                 if isinstance(res, dict):
