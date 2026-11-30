@@ -317,46 +317,64 @@ fn send_worker_command(
                         if let Ok(ctx_guard) = run_ctx_ref.lock() {
                             if let Some((ref tracked_run_id, ref root_path, run_started_ms)) = *ctx_guard {
                                 let ev_run_id = parsed.get("run_id").and_then(|v| v.as_str()).unwrap_or("");
-                                if ev_run_id == tracked_run_id {
+                                let is_root_run = ev_run_id == tracked_run_id;
+                                let sub_prefix = if !is_root_run {
+                                    ev_run_id
+                                        .strip_prefix(tracked_run_id)
+                                        .and_then(|rest| rest.strip_prefix('_'))
+                                        .filter(|s| !s.is_empty())
+                                } else {
+                                    None
+                                };
+                                if is_root_run || sub_prefix.is_some() {
                                     let now_ms = std::time::SystemTime::now()
                                         .duration_since(std::time::UNIX_EPOCH)
                                         .map(|d| d.as_millis() as i64)
                                         .unwrap_or(run_started_ms);
+                                    let scoped_nid = |nid: &str| -> String {
+                                        match sub_prefix {
+                                            Some(prefix) => format!("{}::{}", prefix, nid),
+                                            None => nid.to_string(),
+                                        }
+                                    };
                                     if let Ok(db) = forgity_core::workspace_db::WorkspaceDb::open(root_path) {
                                         match parsed.get("type").and_then(|t| t.as_str()) {
-                                            Some("run_started") => {
+                                            Some("run_started") if is_root_run => {
                                                 let pid = parsed.get("pipeline_id").and_then(|v| v.as_str()).unwrap_or("unknown");
                                                 let pkind = parsed.get("pipeline_kind").and_then(|v| v.as_str()).unwrap_or("master");
                                                 let _ = db.insert_execution_run(tracked_run_id, pid, pkind, now_ms);
                                             }
                                             Some("node_started") => {
                                                 if let Some(nid) = parsed.get("node_id").and_then(|v| v.as_str()) {
+                                                    let full_nid = scoped_nid(nid);
                                                     let ntype = parsed.get("node_type").and_then(|v| v.as_str()).unwrap_or("");
                                                     let label = parsed.get("label").and_then(|v| v.as_str());
                                                     let btotal = parsed.get("batch_total").and_then(|v| v.as_i64());
                                                     let ins = parsed.get("inputs").map(|v| truncate_json_payload(v, 8192));
                                                     let offset = (now_ms - run_started_ms).max(0);
-                                                    let _ = db.upsert_execution_node_start(tracked_run_id, nid, ntype, label, now_ms, offset, btotal, ins.as_deref());
+                                                    let _ = db.upsert_execution_node_start(tracked_run_id, &full_nid, ntype, label, now_ms, offset, btotal, ins.as_deref());
                                                 }
                                             }
                                             Some("node_progress") => {
                                                 if let Some(nid) = parsed.get("node_id").and_then(|v| v.as_str()) {
+                                                    let full_nid = scoped_nid(nid);
                                                     let st = parsed.get("status").and_then(|v| v.as_str()).unwrap_or("running");
                                                     let comp = parsed.get("completed").and_then(|v| v.as_i64());
                                                     let tot = parsed.get("total").and_then(|v| v.as_i64());
-                                                    let _ = db.update_execution_node_progress(tracked_run_id, nid, st, comp, tot);
+                                                    let _ = db.update_execution_node_progress(tracked_run_id, &full_nid, st, comp, tot);
                                                 }
                                             }
                                             Some("node_completed") => {
                                                 if let Some(nid) = parsed.get("node_id").and_then(|v| v.as_str()) {
+                                                    let full_nid = scoped_nid(nid);
                                                     let ok = parsed.get("succeeded").and_then(|v| v.as_bool()).unwrap_or(false);
                                                     let dur = parsed.get("duration_ms").and_then(|v| v.as_i64()).unwrap_or(0);
                                                     let err = parsed.get("error_message").and_then(|v| v.as_str());
                                                     let outs = parsed.get("outputs").map(|v| truncate_json_payload(v, 8192));
-                                                    let _ = db.complete_execution_node(tracked_run_id, nid, ok, now_ms, dur, err, outs.as_deref());
+                                                    let _ = db.complete_execution_node(tracked_run_id, &full_nid, ok, now_ms, dur, err, outs.as_deref());
                                                 }
                                             }
-                                            Some("run_completed") => {
+                                            Some("run_completed") if is_root_run => {
                                                 let ok = parsed.get("succeeded").and_then(|v| v.as_bool()).unwrap_or(false);
                                                 let dur = parsed.get("duration_ms").and_then(|v| v.as_i64()).unwrap_or(0);
                                                 let err = parsed.get("error_message").and_then(|v| v.as_str());
