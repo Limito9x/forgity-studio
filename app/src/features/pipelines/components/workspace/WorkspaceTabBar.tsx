@@ -22,7 +22,7 @@ export function WorkspaceTabBar({
   };
 
   return (
-    <div className="h-9 border-b border-border/70 bg-card/60 px-2 flex items-center justify-between gap-2 shrink-0 select-none overflow-x-auto">
+    <div className="h-9 border-b border-border/70 bg-card/60 px-2 flex items-center justify-between gap-2 shrink-0 select-none overflow-hidden min-w-0">
       {/* Open Tabs */}
       <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
         {tabs.map((tab) => {

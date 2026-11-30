@@ -377,6 +377,20 @@ impl StageDispatcher {
             env_vars.push((k.as_str(), v.as_str()));
         }
 
+        let is_unified_session = task.steps.len() > 1;
+        let step_meta: HashMap<String, (String, String, HashMap<String, serde_json::Value>)> = task
+            .steps
+            .iter()
+            .map(|s| {
+                let ntype = s
+                    .entry_point
+                    .clone()
+                    .unwrap_or_else(|| format!("{}:{}", task.executor, s.name));
+                (s.step_execution_id.clone(), (s.name.clone(), ntype, s.inputs.clone()))
+            })
+            .collect();
+        let mut step_started_at: HashMap<String, std::time::Instant> = HashMap::new();
+
         // Spawn IPC listener in background
         let pipe_server_clone = Arc::clone(&pipe_server);
         let pipe_handle = tokio::spawn(async move {
@@ -499,6 +513,25 @@ impl StageDispatcher {
                             }
                             GuestToHostMessage::StepStarted { step_execution_id, step_index } => {
                                 info!("[IPC] Step Started: {} (index {})", step_execution_id, step_index);
+                                step_started_at.insert(step_execution_id.clone(), std::time::Instant::now());
+                                if is_unified_session {
+                                    let (lbl, ntype, inputs) = step_meta
+                                        .get(&step_execution_id)
+                                        .cloned()
+                                        .unwrap_or_else(|| (step_execution_id.clone(), task.executor.clone(), HashMap::new()));
+                                    let _ = self
+                                        .event_sink
+                                        .emit_pipeline_event(crate::core::traits::RunnerExecutionEvent::NodeStarted {
+                                            run_id: task.pipeline_execution_id.clone(),
+                                            node_id: step_execution_id,
+                                            node_type: ntype,
+                                            label: Some(lbl),
+                                            batch_index: None,
+                                            batch_total: None,
+                                            inputs: Some(inputs),
+                                        })
+                                        .await;
+                                }
                             }
                             GuestToHostMessage::StepProgress { step_execution_id, status, progress, message: _, outputs } => {
                                 info!("[IPC] Step Progress: {} -> {} ({:.0}%)", step_execution_id, status, progress * 100.0);
@@ -517,6 +550,10 @@ impl StageDispatcher {
                             }
                             GuestToHostMessage::StepCompleted { step_execution_id, succeeded, outputs, error_message, log } => {
                                 info!("[IPC] Step Completed: {} (succeeded={})", step_execution_id, succeeded);
+                                let dur_ms = step_started_at
+                                    .remove(&step_execution_id)
+                                    .map(|t| t.elapsed().as_millis() as u64)
+                                    .unwrap_or(0);
                                 step_results.push(StepResult {
                                     step_execution_id: step_execution_id.clone(),
                                     succeeded,
@@ -530,12 +567,25 @@ impl StageDispatcher {
                                     pipeline_execution_id: task.pipeline_execution_id.clone(),
                                     pipeline_id: task.pipeline_id.clone(),
                                     stage_execution_id: stage_id.clone(),
-                                    step_execution_id,
+                                    step_execution_id: step_execution_id.clone(),
                                     status: status.to_string(),
-                                    outputs: Some(outputs),
-                                    error_message: if succeeded { None } else { error_message },
+                                    outputs: Some(outputs.clone()),
+                                    error_message: if succeeded { None } else { error_message.clone() },
                                 };
                                 let _ = self.event_sink.emit_step_progress(&progress_msg).await;
+                                if is_unified_session {
+                                    let _ = self
+                                        .event_sink
+                                        .emit_pipeline_event(crate::core::traits::RunnerExecutionEvent::NodeCompleted {
+                                            run_id: task.pipeline_execution_id.clone(),
+                                            node_id: step_execution_id,
+                                            succeeded,
+                                            outputs: Some(outputs),
+                                            error_message: if succeeded { None } else { error_message },
+                                            duration_ms: dur_ms,
+                                        })
+                                        .await;
+                                }
                             }
                             GuestToHostMessage::StageCompleted { succeeded, error_message } => {
                                 guest_completed = true;
@@ -663,6 +713,25 @@ impl StageDispatcher {
                             }
                             GuestToHostMessage::StepStarted { step_execution_id, step_index } => {
                                 info!("[IPC] Step Started: {} (index {})", step_execution_id, step_index);
+                                step_started_at.insert(step_execution_id.clone(), std::time::Instant::now());
+                                if is_unified_session {
+                                    let (lbl, ntype, inputs) = step_meta
+                                        .get(&step_execution_id)
+                                        .cloned()
+                                        .unwrap_or_else(|| (step_execution_id.clone(), task.executor.clone(), HashMap::new()));
+                                    let _ = self
+                                        .event_sink
+                                        .emit_pipeline_event(crate::core::traits::RunnerExecutionEvent::NodeStarted {
+                                            run_id: task.pipeline_execution_id.clone(),
+                                            node_id: step_execution_id,
+                                            node_type: ntype,
+                                            label: Some(lbl),
+                                            batch_index: None,
+                                            batch_total: None,
+                                            inputs: Some(inputs),
+                                        })
+                                        .await;
+                                }
                             }
                             GuestToHostMessage::StepProgress { step_execution_id, status, progress, message: _, outputs } => {
                                 info!("[IPC] Step Progress: {} -> {} ({:.0}%)", step_execution_id, status, progress * 100.0);
@@ -681,6 +750,10 @@ impl StageDispatcher {
                             }
                             GuestToHostMessage::StepCompleted { step_execution_id, succeeded, outputs, error_message, log } => {
                                 info!("[IPC] Step Completed: {} (succeeded={})", step_execution_id, succeeded);
+                                let dur_ms = step_started_at
+                                    .remove(&step_execution_id)
+                                    .map(|t| t.elapsed().as_millis() as u64)
+                                    .unwrap_or(0);
                                 step_results.push(StepResult {
                                     step_execution_id: step_execution_id.clone(),
                                     succeeded,
@@ -694,12 +767,25 @@ impl StageDispatcher {
                                     pipeline_execution_id: task.pipeline_execution_id.clone(),
                                     pipeline_id: task.pipeline_id.clone(),
                                     stage_execution_id: stage_id.clone(),
-                                    step_execution_id,
+                                    step_execution_id: step_execution_id.clone(),
                                     status: status.to_string(),
-                                    outputs: Some(outputs),
-                                    error_message: if succeeded { None } else { error_message },
+                                    outputs: Some(outputs.clone()),
+                                    error_message: if succeeded { None } else { error_message.clone() },
                                 };
                                 let _ = self.event_sink.emit_step_progress(&progress_msg).await;
+                                if is_unified_session {
+                                    let _ = self
+                                        .event_sink
+                                        .emit_pipeline_event(crate::core::traits::RunnerExecutionEvent::NodeCompleted {
+                                            run_id: task.pipeline_execution_id.clone(),
+                                            node_id: step_execution_id,
+                                            succeeded,
+                                            outputs: Some(outputs),
+                                            error_message: if succeeded { None } else { error_message },
+                                            duration_ms: dur_ms,
+                                        })
+                                        .await;
+                                }
                             }
                             GuestToHostMessage::StageCompleted { succeeded, error_message } => {
                                 info!("[IPC] Stage Completed signal: succeeded={}", succeeded);

@@ -54,11 +54,34 @@ interface LocalExecutionNodeRow {
   batchCompleted?: number | null;
   batchTotal?: number | null;
   errorMessage?: string | null;
+  inputsJson?: string | null;
+  outputsJson?: string | null;
 }
 
 interface LocalExecutionDetail {
   run: LocalExecutionRunRow;
   nodes: LocalExecutionNodeRow[];
+}
+
+function formatDateTimeShort(ms?: number | null): string {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function formatJsonBlock(raw?: string | null): string {
+  if (!raw || !raw.trim()) return "{}";
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
 }
 
 function formatDurationMs(ms?: number | null): string {
@@ -110,6 +133,7 @@ export function LiveExecutionDrawer({
   const [localRuns, setLocalRuns] = useState<LocalExecutionRunRow[]>([]);
   const [isLocalHistoryLoading, setIsLocalHistoryLoading] = useState(false);
   const [selectedLocalDetail, setSelectedLocalDetail] = useState<LocalExecutionDetail | null>(null);
+  const [selectedBreakdownNodeId, setSelectedBreakdownNodeId] = useState<string | null>(null);
 
   // Synchronize activeTab when defaultTab prop updates (e.g. switching to logs on run)
   useEffect(() => {
@@ -511,8 +535,8 @@ export function LiveExecutionDrawer({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                  {/* Left: Run List with Duration & Speedup Delta */}
-                  <div className="lg:col-span-5 space-y-1.5">
+                  {/* Left: Compact Run List with Date+Time, Duration & Speedup Delta */}
+                  <div className="lg:col-span-3 space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
                     {localRuns.map((run, idx) => {
                       const prevRun = localRuns[idx + 1];
                       let deltaPct: number | null = null;
@@ -534,26 +558,27 @@ export function LiveExecutionDrawer({
                               runId: run.runId,
                             });
                             setSelectedLocalDetail(detail);
+                            setSelectedBreakdownNodeId(null);
                           }}
                           className={cn(
-                            "p-2.5 rounded-lg border cursor-pointer transition-all",
+                            "p-2 rounded-lg border cursor-pointer transition-all",
                             isSelected ? "border-primary bg-primary/5 ring-1 ring-primary/30" : "border-border/60 bg-card/60 hover:bg-muted/50"
                           )}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[11px] font-semibold truncate">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-mono text-[10px] font-semibold truncate">
                               {run.pipelineId}
                             </span>
                             {getStatusBadge(
                               run.status === "succeeded" ? "Succeeded" : run.status === "failed" ? "Failed" : "Running"
                             )}
                           </div>
-                          <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground font-mono">
-                            <span className="flex items-center gap-1">
-                              <Clock className="h-3 w-3" />
-                              {new Date(run.startedAtMs).toLocaleTimeString()}
+                          <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground font-mono gap-1">
+                            <span className="flex items-center gap-1 truncate">
+                              <Clock className="h-2.5 w-2.5 shrink-0" />
+                              {formatDateTimeShort(run.startedAtMs)}
                             </span>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1 shrink-0">
                               <span className="font-semibold text-foreground">
                                 {formatDurationMs(run.durationMs)}
                               </span>
@@ -576,8 +601,8 @@ export function LiveExecutionDrawer({
                     })}
                   </div>
 
-                  {/* Right: Waterfall Performance Timeline */}
-                  <div className="lg:col-span-7 rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2.5">
+                  {/* Right: Waterfall Performance Timeline + Node I/O Inspector */}
+                  <div className="lg:col-span-9 rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2.5">
                     {selectedLocalDetail ? (
                       <>
                         <div className="flex items-center justify-between border-b border-border/50 pb-2">
@@ -586,21 +611,34 @@ export function LiveExecutionDrawer({
                               Performance Breakdown ({selectedLocalDetail.nodes.length} nodes)
                             </div>
                             <div className="text-[10px] text-muted-foreground font-mono">
-                              Run: {selectedLocalDetail.run.runId} · Total: {formatDurationMs(selectedLocalDetail.run.durationMs)}
+                              Run: {selectedLocalDetail.run.runId} · {formatDateTimeShort(selectedLocalDetail.run.startedAtMs)} · Total: {formatDurationMs(selectedLocalDetail.run.durationMs)}
                             </div>
                           </div>
+                          <span className="text-[10px] text-muted-foreground">
+                            Click a node to inspect Inputs / Outputs
+                          </span>
                         </div>
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                           {selectedLocalDetail.nodes.map((node) => {
                             const totalMs = Math.max(selectedLocalDetail.run.durationMs || 1, 1);
                             const nodeDur = node.durationMs ?? 0;
                             const leftPct = Math.min(100, Math.max(0, (node.offsetMs / totalMs) * 100));
                             const widthPct = Math.min(100 - leftPct, Math.max(2, (nodeDur / totalMs) * 100));
                             const sharePct = Math.round((nodeDur / totalMs) * 100);
+                            const isNodeSelected = selectedBreakdownNodeId === node.nodeId;
                             return (
-                              <div key={node.nodeId} className="space-y-1">
+                              <div
+                                key={node.nodeId}
+                                onClick={() => setSelectedBreakdownNodeId(isNodeSelected ? null : node.nodeId)}
+                                className={cn(
+                                  "space-y-1 p-1.5 rounded-md border cursor-pointer transition-colors",
+                                  isNodeSelected
+                                    ? "border-primary/60 bg-primary/5"
+                                    : "border-transparent hover:bg-muted/40"
+                                )}
+                              >
                                 <div className="flex items-center justify-between text-[11px]">
-                                  <span className="font-medium truncate max-w-[200px]">
+                                  <span className="font-medium truncate max-w-[260px]">
                                     {node.label || node.nodeId}
                                     {node.batchTotal != null && node.batchTotal > 1 && (
                                       <span className="ml-1.5 text-[10px] font-mono text-muted-foreground">
@@ -629,6 +667,37 @@ export function LiveExecutionDrawer({
                             );
                           })}
                         </div>
+
+                        {/* Node Inputs / Outputs Inspector */}
+                        {selectedBreakdownNodeId && (() => {
+                          const inspected = selectedLocalDetail.nodes.find((n) => n.nodeId === selectedBreakdownNodeId);
+                          if (!inspected) return null;
+                          return (
+                            <div className="mt-2 pt-2 border-t border-border/60 grid grid-cols-1 md:grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                  Inputs · {inspected.label || inspected.nodeId}
+                                </div>
+                                <pre className="max-h-44 overflow-auto rounded-md border border-border/50 bg-background/80 p-2 font-mono text-[10px] text-foreground whitespace-pre-wrap break-all">
+                                  {formatJsonBlock(inspected.inputsJson)}
+                                </pre>
+                              </div>
+                              <div className="space-y-1">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                  Outputs
+                                </div>
+                                {inspected.errorMessage && (
+                                  <div className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[10px] text-destructive font-mono">
+                                    {inspected.errorMessage}
+                                  </div>
+                                )}
+                                <pre className="max-h-44 overflow-auto rounded-md border border-border/50 bg-background/80 p-2 font-mono text-[10px] text-foreground whitespace-pre-wrap break-all">
+                                  {formatJsonBlock(inspected.outputsJson)}
+                                </pre>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </>
                     ) : (
                       <div className="py-8 text-center text-muted-foreground text-xs">

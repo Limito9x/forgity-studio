@@ -297,6 +297,7 @@ impl MasterOrchestrator {
                             label: node_def.label.clone(),
                             batch_index: None,
                             batch_total: None,
+                            inputs: Some(resolved_inputs.clone()),
                         })
                         .await;
 
@@ -332,6 +333,7 @@ impl MasterOrchestrator {
                             label: node_def.label.clone(),
                             batch_index: None,
                             batch_total: None,
+                            inputs: Some(resolved_inputs.clone()),
                         })
                         .await;
 
@@ -585,6 +587,7 @@ impl MasterOrchestrator {
                             label: session.joint_def.label.clone(),
                             batch_index: None,
                             batch_total: None,
+                            inputs: None,
                         })
                         .await;
                     let _ = self
@@ -596,6 +599,7 @@ impl MasterOrchestrator {
                             label: session.downstream_def.label.clone(),
                             batch_index: None,
                             batch_total: None,
+                            inputs: None,
                         })
                         .await;
                 }
@@ -774,6 +778,7 @@ impl MasterOrchestrator {
                 label: node_def.label.clone(),
                 batch_index: batch_total.map(|_| 0),
                 batch_total,
+                inputs: Some(resolved_inputs.clone()),
             })
             .await;
 
@@ -881,7 +886,7 @@ fn extract_batch_config(node_def: &DagNodeDefinition) -> Option<BatchExecutionCo
                 .and_then(|v| v.as_u64())
                 .map(|n| n as usize)
         })
-        .unwrap_or(2)
+        .unwrap_or(1)
         .max(1);
 
     let iterable_pin_name = node_def

@@ -142,6 +142,7 @@ impl WorkspaceDb {
                 batch_completed INTEGER,
                 batch_total INTEGER,
                 error_message TEXT,
+                inputs_json TEXT,
                 outputs_json TEXT,
                 PRIMARY KEY (run_id, node_id),
                 FOREIGN KEY (run_id) REFERENCES local_execution_runs(run_id) ON DELETE CASCADE
@@ -150,8 +151,9 @@ impl WorkspaceDb {
         )
         .map_err(|e| format!("Failed to initialize workspace.db schema: {}", e))?;
 
-        // Auto-migrate schema: ensure local_pipelines has snapshot_json column
+        // Auto-migrate schema: ensure local_pipelines has snapshot_json and local_execution_nodes has inputs_json
         let _ = conn.execute("ALTER TABLE local_pipelines ADD COLUMN snapshot_json TEXT", []);
+        let _ = conn.execute("ALTER TABLE local_execution_nodes ADD COLUMN inputs_json TEXT", []);
 
         Ok(Self { conn })
     }
@@ -1042,6 +1044,7 @@ pub struct LocalExecutionNodeRow {
     pub batch_completed: Option<i64>,
     pub batch_total: Option<i64>,
     pub error_message: Option<String>,
+    pub inputs_json: Option<String>,
     pub outputs_json: Option<String>,
 }
 
@@ -1100,15 +1103,17 @@ impl WorkspaceDb {
         started_at_ms: i64,
         offset_ms: i64,
         batch_total: Option<i64>,
+        inputs_json: Option<&str>,
     ) -> Result<(), String> {
         self.conn
             .execute(
-                "INSERT INTO local_execution_nodes (run_id, node_id, node_type, label, status, started_at_ms, offset_ms, batch_total)
-                 VALUES (?1, ?2, ?3, ?4, 'running', ?5, ?6, ?7)
+                "INSERT INTO local_execution_nodes (run_id, node_id, node_type, label, status, started_at_ms, offset_ms, batch_total, inputs_json)
+                 VALUES (?1, ?2, ?3, ?4, 'running', ?5, ?6, ?7, ?8)
                  ON CONFLICT(run_id, node_id) DO UPDATE SET
                     status = 'running',
-                    batch_total = COALESCE(excluded.batch_total, local_execution_nodes.batch_total)",
-                params![run_id, node_id, node_type, label, started_at_ms, offset_ms, batch_total],
+                    batch_total = COALESCE(excluded.batch_total, local_execution_nodes.batch_total),
+                    inputs_json = COALESCE(excluded.inputs_json, local_execution_nodes.inputs_json)",
+                params![run_id, node_id, node_type, label, started_at_ms, offset_ms, batch_total, inputs_json],
             )
             .map_err(|e| format!("Failed to upsert local_execution_nodes start: {}", e))?;
         Ok(())
@@ -1260,7 +1265,7 @@ impl WorkspaceDb {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT run_id, node_id, node_type, label, status, started_at_ms, completed_at_ms, offset_ms, duration_ms, batch_completed, batch_total, error_message, outputs_json
+                "SELECT run_id, node_id, node_type, label, status, started_at_ms, completed_at_ms, offset_ms, duration_ms, batch_completed, batch_total, error_message, inputs_json, outputs_json
                  FROM local_execution_nodes
                  WHERE run_id = ?1
                  ORDER BY offset_ms ASC, started_at_ms ASC",
@@ -1282,7 +1287,8 @@ impl WorkspaceDb {
                     batch_completed: r.get(9)?,
                     batch_total: r.get(10)?,
                     error_message: r.get(11)?,
-                    outputs_json: r.get(12)?,
+                    inputs_json: r.get(12)?,
+                    outputs_json: r.get(13)?,
                 })
             })
             .map_err(|e| format!("Failed to query get_execution_detail: {}", e))?;

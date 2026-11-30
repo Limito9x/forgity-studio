@@ -14,6 +14,23 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+fn truncate_json_payload(val: &Value, max_bytes: usize) -> String {
+    let raw = val.to_string();
+    if raw.len() <= max_bytes {
+        return raw;
+    }
+    let mut end = max_bytes.saturating_sub(64);
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    serde_json::json!({
+        "_truncated": true,
+        "originalBytes": raw.len(),
+        "preview": &raw[..end],
+    })
+    .to_string()
+}
+
 pub struct RunnerWorkerHandle {
     pub child: Child,
     pub stdin: ChildStdin,
@@ -317,8 +334,9 @@ fn send_worker_command(
                                                     let ntype = parsed.get("node_type").and_then(|v| v.as_str()).unwrap_or("");
                                                     let label = parsed.get("label").and_then(|v| v.as_str());
                                                     let btotal = parsed.get("batch_total").and_then(|v| v.as_i64());
+                                                    let ins = parsed.get("inputs").map(|v| truncate_json_payload(v, 8192));
                                                     let offset = (now_ms - run_started_ms).max(0);
-                                                    let _ = db.upsert_execution_node_start(tracked_run_id, nid, ntype, label, now_ms, offset, btotal);
+                                                    let _ = db.upsert_execution_node_start(tracked_run_id, nid, ntype, label, now_ms, offset, btotal, ins.as_deref());
                                                 }
                                             }
                                             Some("node_progress") => {
@@ -334,7 +352,7 @@ fn send_worker_command(
                                                     let ok = parsed.get("succeeded").and_then(|v| v.as_bool()).unwrap_or(false);
                                                     let dur = parsed.get("duration_ms").and_then(|v| v.as_i64()).unwrap_or(0);
                                                     let err = parsed.get("error_message").and_then(|v| v.as_str());
-                                                    let outs = parsed.get("outputs").map(|v| v.to_string());
+                                                    let outs = parsed.get("outputs").map(|v| truncate_json_payload(v, 8192));
                                                     let _ = db.complete_execution_node(tracked_run_id, nid, ok, now_ms, dur, err, outs.as_deref());
                                                 }
                                             }
