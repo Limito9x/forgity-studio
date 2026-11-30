@@ -23,7 +23,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <SidebarProvider className="h-svh overflow-hidden">
       <MobileNavigationClose />
       <UnifiedSidebar />
-      <SidebarInset className="flex flex-col h-full">
+      <SidebarInset className="flex flex-col h-full min-w-0 overflow-hidden">
         <AppHeader showSidebarTrigger={true} />
         <div className="flex-1 bg-muted/20 min-w-0 overflow-auto">
           {children}

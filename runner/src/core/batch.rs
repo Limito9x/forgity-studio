@@ -19,7 +19,7 @@ pub struct BatchExecutionConfig {
 impl Default for BatchExecutionConfig {
     fn default() -> Self {
         Self {
-            max_concurrency: 2,
+            max_concurrency: 1,
             iterable_pin_name: "items".to_string(),
             skip_on_error: true,
         }

@@ -279,6 +279,7 @@ impl ComponentOrchestrator {
                             label: node_def.label.clone(),
                             batch_index,
                             batch_total,
+                            inputs: Some(resolved_inputs.clone()),
                         })
                         .await;
 
@@ -309,6 +310,7 @@ impl ComponentOrchestrator {
                             label: node_def.label.clone(),
                             batch_index,
                             batch_total,
+                            inputs: Some(resolved_inputs.clone()),
                         })
                         .await;
 
@@ -644,6 +646,7 @@ impl ComponentOrchestrator {
                 label: node_def.label.clone(),
                 batch_index,
                 batch_total,
+                inputs: Some(resolved_inputs.clone()),
             })
             .await;
 

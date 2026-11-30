@@ -10,7 +10,7 @@ export function ProjectShell({ children }: { children: React.ReactNode }) {
         <SidebarProvider className="h-svh overflow-hidden">
             <MobileNavigationClose />
             <ProjectSidebar />
-            <SidebarInset className="flex flex-col h-full">
+            <SidebarInset className="flex flex-col h-full min-w-0 overflow-hidden">
                 <AppHeader showSidebarTrigger={true} />
                 {children}
             </SidebarInset>

@@ -27,6 +27,8 @@ pub enum RunnerExecutionEvent {
         label: Option<String>,
         batch_index: Option<usize>,
         batch_total: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inputs: Option<HashMap<String, Value>>,
     },
     NodeProgress {
         run_id: String,
