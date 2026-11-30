@@ -146,6 +146,7 @@ impl DccSession {
 pub struct DccPool {
     sessions: Arc<Mutex<HashMap<String, DccSession>>>,
     data_dir: PathBuf,
+    emit_stdout: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DccPool {
@@ -153,15 +154,21 @@ impl DccPool {
         let pool = Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             data_dir,
+            emit_stdout: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         pool.start_reaper();
         pool
+    }
+
+    pub fn set_emit_stdout(&self, enabled: bool) {
+        self.emit_stdout.store(enabled, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Spawns background task to monitor and reap idle expired DCC sessions.
     fn start_reaper(&self) {
         let sessions_clone = Arc::clone(&self.sessions);
         let data_dir_clone = self.data_dir.clone();
+        let emit_stdout_clone = Arc::clone(&self.emit_stdout);
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(30));
@@ -206,7 +213,7 @@ impl DccPool {
                 }
 
                 // Update snapshot file on disk
-                Self::write_snapshot_file(&sessions_clone, &data_dir_clone).await;
+                Self::write_snapshot_file(&sessions_clone, &data_dir_clone, emit_stdout_clone.load(std::sync::atomic::Ordering::Relaxed)).await;
             }
         });
     }
@@ -257,7 +264,7 @@ impl DccPool {
                         Arc::clone(&session.job_object),
                     );
                     drop(guard);
-                    Self::write_snapshot_file(&self.sessions, &self.data_dir).await;
+                    Self::write_snapshot_file(&self.sessions, &self.data_dir, self.emit_stdout.load(std::sync::atomic::Ordering::Relaxed)).await;
                     return Ok(lease);
                 } else if !session.is_alive() {
                     warn!("[DccPool] Session {} was marked idle but process is dead. Evicting.", key);
@@ -410,7 +417,7 @@ impl DccPool {
             guard.insert(key.clone(), session);
         }
 
-        Self::write_snapshot_file(&self.sessions, &self.data_dir).await;
+        Self::write_snapshot_file(&self.sessions, &self.data_dir, self.emit_stdout.load(std::sync::atomic::Ordering::Relaxed)).await;
 
         Ok((key, control_pipe, resident_rx_arc, job_object))
     }
@@ -433,7 +440,7 @@ impl DccPool {
             }
         }
         drop(guard);
-        Self::write_snapshot_file(&self.sessions, &self.data_dir).await;
+        Self::write_snapshot_file(&self.sessions, &self.data_dir, self.emit_stdout.load(std::sync::atomic::Ordering::Relaxed)).await;
     }
 
     /// Stops and removes any warm sessions belonging to the same executor with a different key.
@@ -476,7 +483,7 @@ impl DccPool {
             let _ = session.control_pipe.send(&HostToResidentMessage::Shutdown).await;
             tokio::time::sleep(Duration::from_millis(500)).await;
             let _ = session.job_object.terminate(0);
-            Self::write_snapshot_file(&self.sessions, &self.data_dir).await;
+            Self::write_snapshot_file(&self.sessions, &self.data_dir, self.emit_stdout.load(std::sync::atomic::Ordering::Relaxed)).await;
             true
         } else {
             false
@@ -499,7 +506,7 @@ impl DccPool {
             let _ = session.job_object.terminate(0);
         }
 
-        Self::write_snapshot_file(&self.sessions, &self.data_dir).await;
+        Self::write_snapshot_file(&self.sessions, &self.data_dir, self.emit_stdout.load(std::sync::atomic::Ordering::Relaxed)).await;
         count
     }
 
@@ -510,7 +517,11 @@ impl DccPool {
     }
 
     /// Writes active sessions snapshot to `{data_dir}/dcc-sessions.json`.
-    async fn write_snapshot_file(sessions: &Arc<Mutex<HashMap<String, DccSession>>>, data_dir: &Path) {
+    async fn write_snapshot_file(
+        sessions: &Arc<Mutex<HashMap<String, DccSession>>>,
+        data_dir: &Path,
+        emit_stdout: bool,
+    ) {
         let infos: Vec<DccSessionInfo> = {
             let guard = sessions.lock().await;
             guard.values().map(|s| s.to_info()).collect()
@@ -519,6 +530,15 @@ impl DccPool {
         let file_path = data_dir.join("dcc-sessions.json");
         if let Ok(bytes) = serde_json::to_vec_pretty(&infos) {
             let _ = tokio::fs::write(&file_path, bytes).await;
+        }
+        if emit_stdout {
+            let payload = serde_json::json!({
+                "type": "dcc_sessions",
+                "sessions": infos,
+            });
+            if let Ok(line) = serde_json::to_string(&payload) {
+                println!("{}", line);
+            }
         }
     }
 }
@@ -535,6 +555,7 @@ mod tests {
         let pool = DccPool {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             data_dir: dir.clone(),
+            emit_stdout: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         let result = tokio::time::timeout(Duration::from_secs(2), pool.release("missing", false)).await;
         assert!(result.is_ok(), "release must drop its lock before writing the snapshot");
