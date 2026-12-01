@@ -1,8 +1,11 @@
 //! Packages belong to a Python runtime and a requirements set, never to the DCC installation.
 use anyhow::{bail, Context, Result};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::process::Command;
+use tokio::sync::Mutex as TokioMutex;
 use tracing::info;
 
 use crate::storage::cache::{normalize_absolute_path, StorageManager};
@@ -10,6 +13,17 @@ use crate::system::dcc::resolve_executor_executable;
 
 const RUNTIME_PROBE: &str = "import json,sys,sysconfig,platform; print(json.dumps([sys.implementation.name,sys.version,sysconfig.get_config_var('SOABI'),sysconfig.get_platform(),platform.machine()]))";
 const COMPLETE: &str = ".forgity-complete";
+
+static KEY_LOCKS: OnceLock<TokioMutex<HashMap<String, Arc<TokioMutex<()>>>>> = OnceLock::new();
+
+async fn lock_for_key(key: &str) -> Arc<TokioMutex<()>> {
+    let map = KEY_LOCKS.get_or_init(|| TokioMutex::new(HashMap::new()));
+    let mut guard = map.lock().await;
+    guard
+        .entry(key.to_string())
+        .or_insert_with(|| Arc::new(TokioMutex::new(())))
+        .clone()
+}
 
 async fn output(mut command: Command, description: &str) -> Result<std::process::Output> {
     command.kill_on_drop(true);
@@ -110,6 +124,10 @@ pub async fn prepare(
     let key = cache_key(runtime.trim(), &requirements);
     let directory = storage.get_python_package_dir(&key);
     let marker = directory.join(COMPLETE);
+
+    let key_mutex = lock_for_key(&key).await;
+    let _key_guard = key_mutex.lock().await;
+
     if tokio::fs::read_to_string(&marker).await.ok().as_deref() == Some(&key) {
         if let Ok(db) = storage.db() {
             let _ = db.touch_python_env(&key);
@@ -153,6 +171,10 @@ pub async fn prepare(
             .args(&requirements);
         output(command, "Install isolated Python dependencies").await?;
         tokio::fs::write(staging.join(COMPLETE), &key).await?;
+        if tokio::fs::read_to_string(&marker).await.ok().as_deref() == Some(&key) {
+            let _ = tokio::fs::remove_dir_all(&staging).await;
+            return Ok::<(), anyhow::Error>(());
+        }
         if directory.exists() {
             tokio::fs::remove_dir_all(&directory)
                 .await

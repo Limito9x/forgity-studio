@@ -98,11 +98,11 @@ where
             let result = exec(index, item_val, item_broadcast).await;
 
             match result {
-                Ok(outputs) => Ok(Some(outputs)),
+                Ok(outputs) => Ok(Ok(outputs)),
                 Err(err) => {
                     if skip_on_err {
                         warn!(item_index = index, error = %err, "Batch item failed. Skip-on-error active, continuing...");
-                        Ok(None)
+                        Ok(Err(err))
                     } else {
                         error!(item_index = index, error = %err, "Batch item failed. Aborting batch...");
                         Err(err)
@@ -115,19 +115,31 @@ where
     // 5. Barrier Gather: Chờ TOÀN BỘ N tasks chạy xong hoàn toàn
     let mut succeeded_count = 0;
     let mut skipped_count = 0;
+    let mut first_error: Option<String> = None;
     let mut collected_item_outputs: Vec<HashMap<String, Value>> = Vec::new();
 
     for task in tasks {
         let res = task.await.map_err(|e| format!("Tokio task panicked: {}", e))??;
         match res {
-            Some(outputs) => {
+            Ok(outputs) => {
                 succeeded_count += 1;
                 collected_item_outputs.push(outputs);
             }
-            None => {
+            Err(err_msg) => {
                 skipped_count += 1;
+                if first_error.is_none() {
+                    first_error = Some(err_msg);
+                }
             }
         }
+    }
+
+    if succeeded_count == 0 && skipped_count > 0 {
+        return Err(format!(
+            "All {} batch item(s) failed. First error: {}",
+            total_items,
+            first_error.unwrap_or_default()
+        ));
     }
 
     // 6. Gom mảng kết quả: gom các output chân tương ứng thành mảng Vec<Value>
