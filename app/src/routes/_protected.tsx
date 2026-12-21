@@ -9,7 +9,8 @@ import { AppSplashScreen } from "@/components/layout/app/AppSplashScreen";
 
 export const Route = createFileRoute("/_protected")({
   beforeLoad: ({ location }) => {
-    if (!getAuthState().accessToken) {
+    const isLocalWorkspace = location.pathname.startsWith("/workspaces");
+    if (!getAuthState().accessToken && !isLocalWorkspace) {
       throw redirect({
         to: "/auth/login",
         search: () => ({ redirect: location.href }),
@@ -20,8 +21,23 @@ export const Route = createFileRoute("/_protected")({
 });
 
 function ProtectedLayoutComponent() {
-  const navigate = useNavigate();
+  const accessToken = useAuthStore((s) => s.accessToken);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isLocalWorkspaceRoute = pathname.startsWith("/workspaces");
+
+  if (!accessToken && isLocalWorkspaceRoute) {
+    return <Outlet />;
+  }
+
+  return <AuthenticatedProtectedLayout isLocalWorkspaceRoute={isLocalWorkspaceRoute} />;
+}
+
+function AuthenticatedProtectedLayout({
+  isLocalWorkspaceRoute,
+}: {
+  isLocalWorkspaceRoute: boolean;
+}) {
+  const navigate = useNavigate();
 
   const {
     data: profile,
@@ -52,7 +68,6 @@ function ProtectedLayoutComponent() {
 
   const isInitialLoading = isProfileLoading || isPermissionsLoading;
   const hasServerTrouble = Boolean(profileError || permissionsError);
-  const isLocalWorkspaceRoute = pathname.startsWith("/workspaces");
 
   // Fallback automatically to Local Mode when Cloud server is unreachable
   useEffect(() => {

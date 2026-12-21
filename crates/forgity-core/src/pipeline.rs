@@ -264,6 +264,15 @@ pub fn save_local_pipeline_draft(file_path: String, content: String) -> Result<(
     Ok(())
 }
 
+fn split_pipeline_stem_and_ext(file_name: &str) -> (&str, &str) {
+    for ext in [".component.yaml", ".component.yml", ".pipeline.yaml", ".pipeline.yml"] {
+        if let Some(stem) = file_name.strip_suffix(ext) {
+            return (stem, ext);
+        }
+    }
+    (file_name, ".pipeline.yaml")
+}
+
 pub fn rename_local_pipeline_draft(
     file_path: String,
     new_name: String,
@@ -274,12 +283,11 @@ pub fn rename_local_pipeline_draft(
     }
 
     let parent = old_p.parent().unwrap_or_else(|| Path::new("."));
-    let old_slug = old_p
+    let raw_name = old_p
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("pipeline")
-        .trim_end_matches(".pipeline.yaml")
-        .trim_end_matches(".pipeline.yml");
+        .unwrap_or("pipeline.pipeline.yaml");
+    let (old_slug, ext) = split_pipeline_stem_and_ext(raw_name);
 
     let slug: String = new_name
         .to_ascii_lowercase()
@@ -288,7 +296,7 @@ pub fn rename_local_pipeline_draft(
         .collect();
     let clean_slug = slug.trim_matches('_');
     let file_slug = if clean_slug.is_empty() { "pipeline" } else { clean_slug };
-    let new_file_name = format!("{}.pipeline.yaml", file_slug);
+    let new_file_name = format!("{}{}", file_slug, ext);
     let new_p = parent.join(&new_file_name);
 
     let content = std::fs::read_to_string(old_p)
@@ -349,14 +357,13 @@ pub fn duplicate_local_pipeline_draft(file_path: String) -> Result<ScannedPipeli
     }
 
     let parent = p.parent().unwrap_or_else(|| Path::new("."));
-    let file_stem = p
+    let raw_name = p
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("pipeline")
-        .trim_end_matches(".pipeline.yaml")
-        .trim_end_matches(".pipeline.yml");
+        .unwrap_or("pipeline.pipeline.yaml");
+    let (file_stem, ext) = split_pipeline_stem_and_ext(raw_name);
 
-    let dup_file_name = format!("{}_copy.pipeline.yaml", file_stem);
+    let dup_file_name = format!("{}_copy{}", file_stem, ext);
     let dup_p = parent.join(&dup_file_name);
 
     let content = std::fs::read_to_string(p)

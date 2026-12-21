@@ -49,9 +49,9 @@ Những quy tắc này áp dụng cho toàn bộ workspace Monorepo `Automation/
 ## 4. Điều Hướng Theo Phạm Vi (Scope Routing)
 
 Khi thực hiện tác vụ, hãy xác định khu vực mã nguồn đang thao tác để đọc và tuân thủ các quy tắc riêng biệt:
-- **`api/` (Backend)**: Tuân thủ nghiêm ngặt [rules/backend.md](file:///d:/FullStack/Automation/.agents/rules/backend.md).
-- **`web/` (Frontend)**: Tuân thủ nghiêm ngặt [rules/frontend.md](file:///d:/FullStack/Automation/.agents/rules/frontend.md).
-- **`workers/` (Workers)**: Tuân thủ nghiêm ngặt [rules/workers.md](file:///d:/FullStack/Automation/.agents/rules/workers.md).
+- **`api/` (Backend)** (tại `d:\FullStack\Automation\api\`): Tuân thủ nghiêm ngặt [rules/backend.md](file:///d:/FullStack/Automation/.agents/rules/backend.md).
+- **`app/` (Frontend & Desktop)** (tại `d:\FullStack\Automation\app\`): Tuân thủ nghiêm ngặt [rules/frontend.md](file:///d:/FullStack/Automation/.agents/rules/frontend.md).
+- **`runner/` (Native Rust Runner)** (tại `d:\FullStack\Automation\runner\`) & **Thư mục làm việc Forgity Workspace tách biệt** (`D:\Games\Forgity Workspace\Local Daz To Unreal\`, chứa `pipeline-scripts/`, `pipelines/`, `contracts.yaml`): Tuân thủ nghiêm ngặt [rules/runner.md](file:///d:/FullStack/Automation/.agents/rules/runner.md).
 
 ---
 

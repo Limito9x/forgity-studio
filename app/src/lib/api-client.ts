@@ -21,9 +21,17 @@ const defaultTauriApiUrl =
 
 export const AXIOS_INSTANCE = axios.create({
   baseURL: (import.meta.env.VITE_API_URL as string) || defaultTauriApiUrl,
+  timeout: 15000,
   withCredentials: true, // để cookie refreshToken được gửi tự động
   paramsSerializer: (params) => qs.stringify(params, { arrayFormat: 'indices', allowDots: true }),
 });
+
+const TRANSIENT_RETRY_DELAYS_MS = [600, 1500];
+
+function isTransientNetworkError(error: AxiosError): boolean {
+  if (!error.response) return true;
+  return error.response.status === 502 || error.response.status === 503 || error.response.status === 504;
+}
 
 // -----------------------------------------------------------------------------
 // Queue — tạm giữ các request bị 401 trong khi đang refresh token
@@ -171,7 +179,22 @@ AXIOS_INSTANCE.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    // Không có response → lỗi mạng
+    const originalRequest = error.config as (InternalAxiosRequestConfig & {
+      _retry?: boolean;
+      _transientRetryCount?: number;
+    }) | undefined;
+
+    // Thử gọi lại tối đa 2 lần (600ms, 1500ms) khi server đang cold-start hoặc mất kết nối tạm thời
+    if (originalRequest && isTransientNetworkError(error)) {
+      const retryCount = originalRequest._transientRetryCount ?? 0;
+      if (retryCount < TRANSIENT_RETRY_DELAYS_MS.length) {
+        originalRequest._transientRetryCount = retryCount + 1;
+        await new Promise((resolve) => setTimeout(resolve, TRANSIENT_RETRY_DELAYS_MS[retryCount]));
+        return AXIOS_INSTANCE(originalRequest);
+      }
+    }
+
+    // Không có response sau khi đã retry → đánh dấu unreachable
     if (!error.response) {
       const appMode = useAppModeStore.getState();
       if (!appMode.isServerUnreachable) {
@@ -184,7 +207,9 @@ AXIOS_INSTANCE.interceptors.response.use(
     }
 
     const { status, data } = error.response;
-    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
+    if (!originalRequest) {
+      return Promise.reject(error);
+    }
 
     const isLoginRequest = originalRequest?.url?.includes('/api/auth/login');
     const isRefreshRequest = originalRequest?.url?.includes('/api/auth/refresh');

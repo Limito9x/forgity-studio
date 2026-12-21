@@ -102,7 +102,7 @@ pub async fn prepare(
     let mut requirements: Vec<String> = requirements
         .iter()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.starts_with('_'))
         .collect();
     requirements.sort();
     requirements.dedup();

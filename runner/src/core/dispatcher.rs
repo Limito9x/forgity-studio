@@ -669,7 +669,11 @@ impl StageDispatcher {
                 }
             }
 
-            self.dcc_pool.release(&session_key, stage_succeeded).await;
+            // Keep resident DCC (Unreal/Blender) alive if the IPC handshake and both
+            // guest + resident completion messages succeeded. Normal Python script errors
+            // must not kill the warm process and force a cold restart.
+            let process_healthy = guest_handshake_received && guest_completed && resident_finished;
+            self.dcc_pool.release(&session_key, process_healthy).await;
 
         } else {
             // Standard Cold Spawning Mode

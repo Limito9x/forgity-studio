@@ -4,7 +4,8 @@ import { getAuthState } from '@/stores/authStore'
 
 export const Route = createFileRoute('/_protected/_layout')({
   beforeLoad: ({ location }) => {
-    if (!getAuthState().accessToken) {
+    const isLocalWorkspace = location.pathname.startsWith('/workspaces')
+    if (!getAuthState().accessToken && !isLocalWorkspace) {
       throw redirect({
         to: '/auth/login',
         search: () => ({ redirect: location.href }),

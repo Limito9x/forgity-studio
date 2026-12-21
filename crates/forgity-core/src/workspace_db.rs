@@ -413,23 +413,33 @@ impl WorkspaceDb {
             .cloned()
             .ok_or_else(|| "Invalid palette JSON: expected object or array".to_string())?;
 
-        // Load existing (key -> content_hash) to skip unchanged rows
-        let mut existing_hashes = std::collections::HashMap::<String, String>::new();
+        // Load existing (key -> (content_hash, fullPath)) to skip only truly unchanged rows
+        let mut existing_meta = std::collections::HashMap::<String, (String, String)>::new();
         {
             let mut stmt = self
                 .conn
-                .prepare("SELECT key, content_hash FROM local_scripts")
+                .prepare("SELECT key, content_hash, raw_json FROM local_scripts")
                 .map_err(|e| format!("Failed to query existing script hashes: {}", e))?;
             let rows = stmt
-                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
                 .map_err(|e| format!("Failed to read existing script hashes: {}", e))?;
             for row in rows.flatten() {
-                existing_hashes.insert(row.0, row.1);
+                let existing_path = serde_json::from_str::<serde_json::Value>(&row.2)
+                    .ok()
+                    .and_then(|v| v.get("fullPath").and_then(|p| p.as_str()).map(|s| s.to_string()))
+                    .unwrap_or_default();
+                existing_meta.insert(row.0, (row.1, existing_path));
             }
         }
 
         // Delete keys that no longer exist
-        for old_key in existing_hashes.keys() {
+        for old_key in existing_meta.keys() {
             if !parsed.contains_key(old_key) {
                 self.conn
                     .execute("DELETE FROM local_scripts WHERE key = ?1", params![old_key])
@@ -444,9 +454,17 @@ impl WorkspaceDb {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| sha256_hex(&raw_str));
+            let new_full_path = val
+                .get("fullPath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
 
-            // Skip unchanged script
-            if existing_hashes.get(&key).map(|h| h == &content_hash).unwrap_or(false) {
+            // Skip only when both content hash and physical path are unchanged
+            if existing_meta
+                .get(&key)
+                .map(|(h, p)| h == &content_hash && p == new_full_path)
+                .unwrap_or(false)
+            {
                 continue;
             }
 

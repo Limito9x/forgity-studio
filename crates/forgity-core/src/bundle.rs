@@ -167,11 +167,12 @@ pub fn build_execution_bundle(
                 .or_else(|| item.get("contentHash").and_then(|v| v.as_str()))
                 .map(|s| s.to_string());
 
-            // Physical path verification against workspace disk
+            // Physical path verification against workspace disk (fallback to current workspace if moved)
             let candidate_full_path = item
                 .get("fullPath")
                 .and_then(|v| v.as_str())
                 .map(PathBuf::from)
+                .filter(|p| p.is_file())
                 .or_else(|| {
                     let bare_key = key
                         .strip_prefix("local:script:")
