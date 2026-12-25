@@ -75,24 +75,22 @@ export function UnifiedSidebar() {
       return;
     }
 
+    if (zone === "templates") {
+      setMode("cloud");
+      navigate({ to: "/templates" as any });
+      return;
+    }
+
     setMode("cloud");
     if (!accessToken) {
-      const target =
-        zone === "templates"
-          ? "/templates"
-          : zone === "admin"
-            ? "/admin"
-            : "/local";
       navigate({
         to: "/auth/login" as any,
-        search: { redirect: target } as any,
+        search: { redirect: "/admin" } as any,
       });
       return;
     }
 
-    if (zone === "templates") {
-      navigate({ to: "/templates" as any });
-    } else if (zone === "admin") {
+    if (zone === "admin") {
       navigate({ to: "/admin" as any });
     } else {
       navigate({ to: "/local" as any });

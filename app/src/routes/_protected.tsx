@@ -7,10 +7,12 @@ import { useGetProfile } from "@/features/settings/hooks/useProfile";
 import { useGetPermissions } from "@/gen/endpoints/auth/auth";
 import { AppSplashScreen } from "@/components/layout/app/AppSplashScreen";
 
+const isDeviceFirstRoute = (pathname: string) =>
+  pathname.startsWith("/workspaces") || pathname.startsWith("/templates");
+
 export const Route = createFileRoute("/_protected")({
   beforeLoad: ({ location }) => {
-    const isLocalWorkspace = location.pathname.startsWith("/workspaces");
-    if (!getAuthState().accessToken && !isLocalWorkspace) {
+    if (!getAuthState().accessToken && !isDeviceFirstRoute(location.pathname)) {
       throw redirect({
         to: "/auth/login",
         search: () => ({ redirect: location.href }),
@@ -23,13 +25,13 @@ export const Route = createFileRoute("/_protected")({
 function ProtectedLayoutComponent() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const isLocalWorkspaceRoute = pathname.startsWith("/workspaces");
+  const isDeviceFirst = isDeviceFirstRoute(pathname);
 
-  if (!accessToken && isLocalWorkspaceRoute) {
+  if (!accessToken && isDeviceFirst) {
     return <Outlet />;
   }
 
-  return <AuthenticatedProtectedLayout isLocalWorkspaceRoute={isLocalWorkspaceRoute} />;
+  return <AuthenticatedProtectedLayout isLocalWorkspaceRoute={isDeviceFirst} />;
 }
 
 function AuthenticatedProtectedLayout({

@@ -100,9 +100,15 @@ async function handleTokenRefresh(
   } catch (err) {
     flushQueue(err, null);
     getAuthState().clearToken();
-    toast.error('Session expired. Please log in again.');
-    // Hard redirect — không dùng router vì interceptor nằm ngoài React tree
-    window.location.href = '/auth/login';
+    const path = typeof window !== 'undefined' ? window.location.pathname : '';
+    const requiresAuthRoute =
+      path.startsWith('/admin') || path.startsWith('/account') || path.startsWith('/studio');
+    if (requiresAuthRoute) {
+      toast.error('Session expired. Please log in again.');
+      window.location.href = '/auth/login';
+    } else {
+      toast.info('Session expired — continuing in Local Mode.', { id: 'session-expired-local' });
+    }
     return Promise.reject(err);
   } finally {
     isRefreshing = false;
@@ -144,7 +150,36 @@ function handleApiError(status: number, data: Record<string, unknown> | null) {
 }
 
 // -----------------------------------------------------------------------------
-// Interceptor: đính kèm access token vào mọi request (trừ refresh)
+// Device-First Machine Key header cache
+// -----------------------------------------------------------------------------
+
+const MACHINE_KEY_STORAGE = 'forgity_machine_key';
+let cachedMachineKey: string | null = null;
+
+export function setCachedMachineKey(machineKey: string | null | undefined) {
+  const trimmed = machineKey?.trim() || null;
+  cachedMachineKey = trimmed;
+  try {
+    if (trimmed) {
+      localStorage.setItem(MACHINE_KEY_STORAGE, trimmed);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getCachedMachineKey(): string | null {
+  if (cachedMachineKey) return cachedMachineKey;
+  try {
+    cachedMachineKey = localStorage.getItem(MACHINE_KEY_STORAGE);
+  } catch {
+    cachedMachineKey = null;
+  }
+  return cachedMachineKey;
+}
+
+// -----------------------------------------------------------------------------
+// Interceptor: đính kèm access token & X-Machine-Key vào mọi request (trừ refresh)
 // -----------------------------------------------------------------------------
 
 AXIOS_INSTANCE.interceptors.request.use((config: InternalAxiosRequestConfig) => {
@@ -153,6 +188,11 @@ AXIOS_INSTANCE.interceptors.request.use((config: InternalAxiosRequestConfig) => 
   if (!isRefreshEndpoint) {
     const token = getAuthState().accessToken;
     if (token) config.headers.set('Authorization', `Bearer ${token}`);
+
+    const machineKey = getCachedMachineKey();
+    if (machineKey && !config.headers.has('X-Machine-Key')) {
+      config.headers.set('X-Machine-Key', machineKey);
+    }
 
     const activeStudioId = getCurrentStudioId();
     if (activeStudioId) config.headers.set('X-Studio-Id', activeStudioId);
@@ -214,13 +254,13 @@ AXIOS_INSTANCE.interceptors.response.use(
     const isLoginRequest = originalRequest?.url?.includes('/api/auth/login');
     const isRefreshRequest = originalRequest?.url?.includes('/api/auth/refresh');
 
-    // Kích hoạt refresh flow khi:
-    // - Status là 401
-    // - Không phải chính request login hay refresh đang fail
-    // - Chưa retry lần nào
-    // Note: không check errorCode vì BE có thể trả 401 với body rỗng
+    const hasSessionToken = Boolean(getAuthState().accessToken);
+
+    // Chỉ kích hoạt refresh flow khi user thực sự đang có phiên đăng nhập (hasSessionToken).
+    // Khi đang ở Device-First / Local Mode chưa login, tuyệt đối không refresh hay đá về /auth/login.
     const shouldRefresh =
       status === 401 &&
+      hasSessionToken &&
       !isLoginRequest &&
       !isRefreshRequest &&
       !originalRequest._retry;

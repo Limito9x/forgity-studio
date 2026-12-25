@@ -52,7 +52,8 @@ export function NavUser() {
       localStorage.removeItem("automation_current_studio_slug");
       localStorage.removeItem("automation_current_studio_id");
       queryClient.clear();
-      navigate({ to: "/auth/login" as any });
+      useAppModeStore.getState().setMode("local");
+      navigate({ to: "/local" as any });
     }
   };
 
