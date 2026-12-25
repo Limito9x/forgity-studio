@@ -14,7 +14,12 @@ from .strategies import (
     GenericPythonExecutorStrategy,
     OutputDiscoveryStrategy,
 )
-from .typing_utils import extract_default_value, normalize_type_and_cardinality, extract_map_key_value_types
+from .typing_utils import (
+    extract_default_value,
+    extract_module_constants,
+    normalize_type_and_cardinality,
+    extract_map_key_value_types,
+)
 
 
 class PythonScriptAnalyzer:
@@ -64,11 +69,12 @@ class PythonScriptAnalyzer:
         func_doc = ast.get_docstring(entry_func) if entry_func else ""
         summary, clean_desc, param_descs = clean_docstring(func_doc or module_doc)
 
-        # 4b. Discover Composite Structs (TypedDict / @dataclass)
+        # 4b. Discover Composite Structs (TypedDict / @dataclass) & module-level static constants
+        module_constants = extract_module_constants(ctx.tree)
         detected_structs = self._discover_structs(ctx.tree)
 
         # 5. Parse Inputs
-        inputs = self._parse_inputs(entry_func, param_descs, detected_structs)
+        inputs = self._parse_inputs(entry_func, param_descs, detected_structs, module_constants)
 
         # 6. Discover Outputs via Strategy Chain
         outputs: List[Dict[str, Any]] = []
@@ -198,7 +204,8 @@ class PythonScriptAnalyzer:
         self,
         entry_func: Optional[ast.FunctionDef],
         param_descs: Dict[str, str],
-        detected_structs: Optional[List[Dict[str, Any]]] = None
+        detected_structs: Optional[List[Dict[str, Any]]] = None,
+        module_constants: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         inputs: List[Dict[str, Any]] = []
         if not entry_func:
@@ -220,7 +227,7 @@ class PythonScriptAnalyzer:
             default_val = None
             if has_default:
                 default_idx = i - first_default_idx
-                default_val = extract_default_value(args.defaults[default_idx])
+                default_val = extract_default_value(args.defaults[default_idx], module_constants)
 
             is_required = not has_default and default_val is None
             prim_type, cardinality, options = normalize_type_and_cardinality(arg.annotation)
