@@ -1332,7 +1332,19 @@ export function TemplateContainerBuilder({
                       <div className="flex items-center gap-2 truncate">
                         <FileCode className="size-3.5 text-muted-foreground shrink-0" />
                         <div className="truncate">
-                          <div className="font-medium truncate">{s.name}</div>
+                          <div className="flex items-center gap-1.5 font-medium truncate">
+                            <span className="truncate">{s.name}</span>
+                            {s.executor === "helper" && (
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-sky-500/40 text-sky-500">
+                                Helper
+                              </Badge>
+                            )}
+                            {s.executor === "preset" && (
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-amber-500/40 text-amber-500">
+                                Preset
+                              </Badge>
+                            )}
+                          </div>
                           <div className="text-[10px] font-mono text-muted-foreground truncate">
                             {s.path} · {s.executor}
                           </div>
