@@ -10,6 +10,7 @@ public class GetMyLibraryEndpoint(PipelineDbContext db)
     public override void Configure()
     {
         Get("my-library");
+        AllowAnonymous();
         Group<TemplatesGroup>();
         Description(b => b.WithSummary("List all subscribed templates in user's library"));
     }
@@ -17,6 +18,17 @@ public class GetMyLibraryEndpoint(PipelineDbContext db)
     public override async Task HandleAsync(CancellationToken ct)
     {
         var machineKey = Query<string>("machineKey", isRequired: false);
+        if (string.IsNullOrWhiteSpace(machineKey))
+        {
+            machineKey = HttpContext.Request.Headers["X-Machine-Key"].FirstOrDefault();
+        }
+        var ownerUserId = CloudTemplateClaimHelper.GetOwnerUserId(User);
+
+        if (string.IsNullOrWhiteSpace(machineKey) && ownerUserId == Guid.Empty)
+        {
+            await Send.OkAsync([], ct);
+            return;
+        }
 
         var query = db
             .TemplateLibraryItems.AsNoTracking()
@@ -27,7 +39,14 @@ public class GetMyLibraryEndpoint(PipelineDbContext db)
         if (!string.IsNullOrWhiteSpace(machineKey))
         {
             var trimmedKey = machineKey.Trim();
-            query = query.Where(x => x.MachineKey == trimmedKey);
+            query =
+                ownerUserId != Guid.Empty
+                    ? query.Where(x => x.MachineKey == trimmedKey || x.OwnerUserId == ownerUserId)
+                    : query.Where(x => x.MachineKey == trimmedKey);
+        }
+        else
+        {
+            query = query.Where(x => x.OwnerUserId == ownerUserId);
         }
 
         var items = await query.OrderByDescending(x => x.AddedAt).ToListAsync(ct);

@@ -32,6 +32,7 @@ public class GetCloudDataPipelineVersionEndpoint(PipelineDbContext db)
     public override void Configure()
     {
         Get("pipelines/{versionId:guid}");
+        AllowAnonymous();
         Group<CloudDataGroup>();
         Description(b => b.WithSummary("Get immutable pipeline version detail and linked scripts from Cloud Data Pool"));
     }
@@ -39,6 +40,28 @@ public class GetCloudDataPipelineVersionEndpoint(PipelineDbContext db)
     public override async Task HandleAsync(CancellationToken ct)
     {
         var versionId = Route<Guid>("versionId");
+
+        if (User.Identity?.IsAuthenticated != true)
+        {
+            var isPublicTemplateVersion = await db.TemplatePackages
+                .AsNoTracking()
+                .AnyAsync(
+                    t =>
+                        t.IsPublic
+                        && t.ArchivedAt == null
+                        && (
+                            t.PrimaryMasterVersionId == versionId
+                            || t.Members.Any(m => m.PipelineVersionId == versionId)
+                        ),
+                    ct
+                );
+
+            if (!isPublicTemplateVersion)
+            {
+                await Send.NotFoundAsync(ct);
+                return;
+            }
+        }
 
         var version = await db.PipelineVersions
             .AsNoTracking()

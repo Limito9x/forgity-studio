@@ -10,6 +10,7 @@ public class GetCloudTemplatesEndpoint(PipelineDbContext db)
     public override void Configure()
     {
         Get("");
+        AllowAnonymous();
         Group<TemplatesGroup>();
         Description(b =>
             b.WithSummary("List all public template packages with user library & quota status")
@@ -19,6 +20,11 @@ public class GetCloudTemplatesEndpoint(PipelineDbContext db)
     public override async Task HandleAsync(CancellationToken ct)
     {
         var requestedMachineKey = Query<string>("machineKey", isRequired: false);
+        if (string.IsNullOrWhiteSpace(requestedMachineKey))
+        {
+            requestedMachineKey = HttpContext.Request.Headers["X-Machine-Key"].FirstOrDefault();
+        }
+        var ownerUserId = CloudTemplateClaimHelper.GetOwnerUserId(User);
 
         var templates = await db
             .TemplatePackages.AsNoTracking()
@@ -40,11 +46,15 @@ public class GetCloudTemplatesEndpoint(PipelineDbContext db)
                 g => (ForkCount: g.Count(), TotalGlobalRuns: g.Sum(x => x.UsedRuns))
             );
 
-        var filteredItems = string.IsNullOrWhiteSpace(requestedMachineKey)
+        var filteredItems = !string.IsNullOrWhiteSpace(requestedMachineKey)
             ? allLibraryItems
-            : allLibraryItems
-                .Where(q => q.MachineKey == requestedMachineKey.Trim())
-                .ToList();
+                .Where(q =>
+                    string.Equals(q.MachineKey, requestedMachineKey.Trim(), StringComparison.OrdinalIgnoreCase)
+                )
+                .ToList()
+            : ownerUserId != Guid.Empty
+                ? allLibraryItems.Where(q => q.OwnerUserId == ownerUserId).ToList()
+                : [];
 
         var libraryItems = filteredItems
             .GroupBy(q => q.TemplatePackageId)
