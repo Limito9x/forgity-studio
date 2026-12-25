@@ -4,6 +4,7 @@ import { FormPinVariableSelect } from "../form-controls/FormPinVariableSelect";
 import { FormPinAssetUpload } from "../form-controls/FormPinAssetUpload";
 import { FormPinPathInput } from "../form-controls/FormPinPathInput";
 import { FormPinTextInput } from "../form-controls/FormPinTextInput";
+import { FormPinCollection } from "../form-controls/FormPinCollection";
 
 const createRequiredStringSchema = (props: any, field?: any) => {
   const isReq = props?.required === true;
@@ -72,6 +73,32 @@ pipelineRegistry.register({
   type: "pin:pathInput",
   component: FormPinPathInput,
   buildSchema: createPathInputSchema,
+});
+
+pipelineRegistry.register({
+  type: "pin:map",
+  component: FormPinCollection,
+  buildSchema: (props: any, field?: any) => {
+    const isReq = props?.required === true;
+    const msg = `${field?.label || field?.name || "This map"} is required`;
+    return isReq
+      ? z.record(z.string(), z.any(), { message: msg }).refine((val) => Object.keys(val).length > 0, {
+          message: msg,
+        })
+      : z.record(z.string(), z.any()).optional().nullable();
+  },
+});
+
+pipelineRegistry.register({
+  type: "pin:array",
+  component: FormPinCollection,
+  buildSchema: (props: any, field?: any) => {
+    const isReq = props?.required === true;
+    const msg = `${field?.label || field?.name || "This list"} is required`;
+    return isReq
+      ? z.array(z.any(), { message: msg }).min(1, msg)
+      : z.array(z.any()).optional().nullable();
+  },
 });
 
 

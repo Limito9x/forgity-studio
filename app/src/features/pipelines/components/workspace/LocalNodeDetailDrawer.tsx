@@ -202,7 +202,14 @@ export function LocalNodeDetailDrawer({
                       <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono">
                         <span>pin_id: {pin.id}</span>
                         {pin.defaultValue !== undefined && pin.defaultValue !== null && (
-                          <span>def: {String(pin.defaultValue)}</span>
+                          <span>
+                            def:{" "}
+                            {Array.isArray(pin.defaultValue)
+                              ? `[${pin.defaultValue.length} items]`
+                              : typeof pin.defaultValue === "object"
+                                ? `{${Object.keys(pin.defaultValue).length} keys}`
+                                : String(pin.defaultValue)}
+                          </span>
                         )}
                       </div>
                       {pin.description && (

@@ -67,7 +67,11 @@ export function PinCardItem({
             )}
             {direction === "in" && pin.defaultValue !== null && pin.defaultValue !== undefined && (
               <span className="text-[10px] text-muted-foreground/80 font-mono truncate max-w-[100px]">
-                ={String(pin.defaultValue)}
+                ={Array.isArray(pin.defaultValue)
+                  ? `[${pin.defaultValue.length} items]`
+                  : typeof pin.defaultValue === "object"
+                    ? `{${Object.keys(pin.defaultValue).length} keys}`
+                    : String(pin.defaultValue)}
               </span>
             )}
           </div>

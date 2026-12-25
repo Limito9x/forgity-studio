@@ -1,6 +1,6 @@
 # Kế Hoạch Hạ Tầng: Pin Editor Dual-Mode (`Visual | JSON`) & AST Dict Literal Default (BL-065)
 
-> **Trạng thái:** `Pending` | **Ngày lập:** `2026-12-21` | **Phạm vi:** Hạ tầng Tool (`app/`, `crates/forgity-core/` / Python AST Analyzer) — tách riêng khỏi `BL-063`.
+> **Trạng thái:** `Resolved` | **Ngày lập:** `2026-12-21` | **Hoàn tất:** `2026-12-25` | **Phạm vi:** Hạ tầng Tool (`app/`, `packages/script-analyzer/`, `api/lib/analyzers/`).
 
 ---
 

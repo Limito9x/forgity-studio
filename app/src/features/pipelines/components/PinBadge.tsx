@@ -50,7 +50,11 @@ export function PinBadge({ pin, direction = "in", compact = false }: PinBadgePro
       )}
       {direction === "in" && pin.defaultValue !== undefined && pin.defaultValue !== null && (
         <span className="text-[10px] text-muted-foreground font-mono truncate max-w-[80px]">
-          ={String(pin.defaultValue)}
+          ={Array.isArray(pin.defaultValue)
+            ? `[${pin.defaultValue.length} items]`
+            : typeof pin.defaultValue === "object"
+              ? `{${Object.keys(pin.defaultValue).length} keys}`
+              : String(pin.defaultValue)}
         </span>
       )}
     </div>

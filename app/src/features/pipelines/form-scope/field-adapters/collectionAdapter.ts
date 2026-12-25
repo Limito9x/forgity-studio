@@ -13,21 +13,26 @@ export const collectionAdapter: FieldAdapter = {
       return {
         name: ctx.pinId,
         label: ctx.label,
-        type: "key-value",
+        type: "pin:map",
         defaultValue: ctx.pin.defaultValue ?? {},
-        properties: {},
+        properties: {
+          modeKind: "map",
+          pinDefaultValue: ctx.pin.defaultValue,
+        },
       };
     }
 
     return {
       name: ctx.pinId,
       label: ctx.label,
-      type: "tags",
+      type: "pin:array",
       defaultValue: Array.isArray(ctx.pin.defaultValue)
         ? ctx.pin.defaultValue
         : [],
       properties: {
-        placeholder: "Type and press Enter to add tag...",
+        modeKind: "array",
+        pinDefaultValue: ctx.pin.defaultValue,
+        placeholder: "Type and press Enter to add item...",
       },
     };
   },
