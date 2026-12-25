@@ -1,6 +1,4 @@
-import { ChevronsUpDown, Coffee, LogIn, LogOut, RefreshCw, Settings, User, WifiOff } from "lucide-react";
-import { appConfig } from "@/config/appConfig";
-import { openExternalUrl } from "@/lib/platform/desktopNotification";
+import { ChevronsUpDown, LogIn, LogOut, RefreshCw, Settings, User, WifiOff } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   SidebarMenu,
@@ -59,23 +57,9 @@ export function NavUser() {
     }
   };
 
-  const kofiButton = appConfig.links.kofi ? (
-    <SidebarMenuItem>
-      <SidebarMenuButton
-        size="sm"
-        onPress={() => void openExternalUrl(appConfig.links.kofi)}
-        className="text-xs text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 cursor-pointer"
-      >
-        <Coffee className="size-3.5 text-amber-500 shrink-0" />
-        <span className="truncate font-medium">Support on Ko-fi</span>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
-  ) : null;
-
   if (accessToken && !profile && isServerUnreachable) {
     return (
       <SidebarMenu>
-        {kofiButton}
         <SidebarMenuItem>
           <DropdownMenuTrigger>
             <SidebarMenuButton
@@ -122,7 +106,6 @@ export function NavUser() {
   if (!accessToken || !profile) {
     return (
       <SidebarMenu>
-        {kofiButton}
         <SidebarMenuItem>
           <SidebarMenuButton
             size="lg"
@@ -162,7 +145,6 @@ export function NavUser() {
 
   return (
     <SidebarMenu>
-      {kofiButton}
       <SidebarMenuItem>
         <DropdownMenuTrigger>
           <SidebarMenuButton

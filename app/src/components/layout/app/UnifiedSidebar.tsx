@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { openExternalUrl } from "@/lib/platform/desktopNotification";
 import {
   Sidebar,
   SidebarContent,
@@ -40,6 +41,7 @@ import {
   Trash2,
   Copy,
   MessageCircle,
+  Coffee,
 } from "lucide-react";
 import { appConfig } from "@/config/appConfig";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
@@ -449,28 +451,30 @@ export function UnifiedSidebar() {
         </SidebarContent>
 
         <SidebarFooter>
-          {appConfig.links.discord && (
+          {(appConfig.links.discord || appConfig.links.kofi) && (
             <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip="Join Discord Community"
-                  onPress={async () => {
-                    if (isTauriRuntime()) {
-                      try {
-                        const { open } = await import("@tauri-apps/plugin-shell");
-                        await open(appConfig.links.discord);
-                        return;
-                      } catch {
-                        // fallback
-                      }
-                    }
-                    window.open(appConfig.links.discord, "_blank", "noopener,noreferrer");
-                  }}
-                >
-                  <MessageCircle className="size-4 text-indigo-400" />
-                  <span>Discord Community</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {appConfig.links.discord && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    tooltip="Join Discord Community"
+                    onPress={() => void openExternalUrl(appConfig.links.discord)}
+                  >
+                    <MessageCircle className="size-4 text-indigo-400" />
+                    <span>Discord Community</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+              {appConfig.links.kofi && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    tooltip="Support Forgity on Ko-fi"
+                    onPress={() => void openExternalUrl(appConfig.links.kofi)}
+                  >
+                    <Coffee className="size-4 text-amber-500" />
+                    <span>Support on Ko-fi</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
             </SidebarMenu>
           )}
           <NavUser />
