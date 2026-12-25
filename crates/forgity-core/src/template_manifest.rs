@@ -88,6 +88,8 @@ pub struct ManifestScript {
     pub source_code: String,
     pub requirements: Vec<String>,
     pub used_by: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1272,6 +1274,16 @@ impl ManifestScanner {
 
     fn build_scripts(&mut self) -> Vec<ManifestScript> {
         let mut scripts: Vec<ManifestScript> = Vec::new();
+        let scripts_root = match &self.scripts_dir {
+            Some(dir) if !dir.trim().is_empty() => self.root.join(dir),
+            _ => self.root.clone(),
+        };
+        let scripts_root_canon = std::fs::canonicalize(&scripts_root)
+            .map(|p| strip_verbatim(&p))
+            .unwrap_or_else(|_| strip_verbatim(&scripts_root));
+
+        let mut entry_paths: HashSet<String> = HashSet::new();
+        let mut scan_queue: VecDeque<(PathBuf, String, BTreeSet<String>)> = VecDeque::new();
 
         for (key, used_by) in self.script_used_by.clone() {
             let Some(item) = self.palette.get(&key).cloned() else {
@@ -1283,20 +1295,21 @@ impl ManifestScanner {
                 .map(PathBuf::from)
                 .filter(|p| p.is_file())
                 .or_else(|| {
-                    let scripts_root = match &self.scripts_dir {
-                        Some(dir) if !dir.trim().is_empty() => self.root.join(dir),
-                        _ => self.root.clone(),
-                    };
                     let by_key = scripts_root.join(format!("{}.py", key));
                     if by_key.is_file() {
                         Some(by_key)
                     } else {
-                        None
+                        let direct = scripts_root.join(&key);
+                        if direct.is_file() {
+                            Some(direct)
+                        } else {
+                            None
+                        }
                     }
                 });
 
-            let (source_code, content_hash) = if let Some(disk_path) = disk_candidate {
-                match std::fs::read_to_string(&disk_path) {
+            let (source_code, content_hash) = if let Some(ref disk_path) = disk_candidate {
+                match std::fs::read_to_string(disk_path) {
                     Ok(fresh_code) => {
                         let fresh_hash = sha256_hex_bytes(fresh_code.as_bytes());
                         (fresh_code, fresh_hash)
@@ -1325,6 +1338,14 @@ impl ManifestScanner {
                 );
             }
 
+            if let Some(ref disk_path) = disk_candidate {
+                let canon = std::fs::canonicalize(disk_path)
+                    .map(|p| strip_verbatim(&p))
+                    .unwrap_or_else(|_| strip_verbatim(disk_path));
+                entry_paths.insert(normalize_path_key(&canon));
+                scan_queue.push_back((canon, source_code.clone(), used_by.clone()));
+            }
+
             let mut requirements: BTreeSet<String> = BTreeSet::new();
             if let Some(dependencies) = item.get("dependencies").and_then(|v| v.as_array()) {
                 for dependency in dependencies {
@@ -1348,6 +1369,113 @@ impl ManifestScanner {
                 source_code,
                 requirements: requirements.into_iter().collect(),
                 used_by: used_by.into_iter().collect(),
+                role: Some("entry".to_string()),
+            });
+        }
+
+        // Transitive BFS scan for shared local Python helpers and referenced preset files
+        let mut visited_helpers: BTreeMap<String, (String, String, BTreeSet<String>)> =
+            BTreeMap::new();
+        let mut visited_presets: BTreeMap<String, (String, String, BTreeSet<String>)> =
+            BTreeMap::new();
+        let mut visited_scan_paths: HashSet<String> = entry_paths.clone();
+
+        while let Some((script_path, source_code, used_by)) = scan_queue.pop_front() {
+            let script_dir = script_path.parent().unwrap_or(&scripts_root_canon);
+
+            // 1. Local Python helper imports
+            for module_rel in extract_python_local_imports(&source_code) {
+                let candidates = [
+                    script_dir.join(format!("{}.py", module_rel)),
+                    scripts_root_canon.join(format!("{}.py", module_rel)),
+                ];
+
+                let resolved_helper = candidates.into_iter().find_map(|cand| {
+                    if !cand.is_file() {
+                        return None;
+                    }
+                    let canon = std::fs::canonicalize(&cand)
+                        .map(|p| strip_verbatim(&p))
+                        .unwrap_or_else(|_| strip_verbatim(&cand));
+                    if path_within_root(&scripts_root_canon, &canon) {
+                        Some(canon)
+                    } else {
+                        None
+                    }
+                });
+
+                let Some(helper_path) = resolved_helper else {
+                    continue;
+                };
+
+                let path_key = normalize_path_key(&helper_path);
+                if entry_paths.contains(&path_key) {
+                    // Already bundled as a Canvas entry script
+                    continue;
+                }
+
+                let rel_key = relative_to_root(&scripts_root_canon, &helper_path)
+                    .unwrap_or_else(|| {
+                        helper_path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    });
+
+                if let Some((_, _, existing_used_by)) = visited_helpers.get_mut(&rel_key) {
+                    existing_used_by.extend(used_by.iter().cloned());
+                    continue;
+                }
+
+                if let Ok(helper_code) = std::fs::read_to_string(&helper_path) {
+                    let helper_hash = sha256_hex_bytes(helper_code.as_bytes());
+                    visited_helpers.insert(
+                        rel_key,
+                        (helper_code.clone(), helper_hash, used_by.clone()),
+                    );
+                    if visited_scan_paths.insert(path_key) {
+                        scan_queue.push_back((helper_path, helper_code, used_by.clone()));
+                    }
+                }
+            }
+
+            // 2. Referenced preset files inside <scripts_root>/presets/
+            for preset_path in extract_preset_references(&source_code, &scripts_root_canon) {
+                let Some(rel_key) = relative_to_root(&scripts_root_canon, &preset_path) else {
+                    continue;
+                };
+                if let Some((_, _, existing_used_by)) = visited_presets.get_mut(&rel_key) {
+                    existing_used_by.extend(used_by.iter().cloned());
+                    continue;
+                }
+                if let Ok(preset_code) = std::fs::read_to_string(&preset_path) {
+                    let preset_hash = sha256_hex_bytes(preset_code.as_bytes());
+                    visited_presets.insert(rel_key, (preset_code, preset_hash, used_by.clone()));
+                }
+            }
+        }
+
+        for (key, (source_code, content_hash, used_by)) in visited_helpers {
+            scripts.push(ManifestScript {
+                key,
+                executor: "helper".to_string(),
+                content_hash,
+                source_code,
+                requirements: Vec::new(),
+                used_by: used_by.into_iter().collect(),
+                role: Some("helper".to_string()),
+            });
+        }
+
+        for (key, (source_code, content_hash, used_by)) in visited_presets {
+            scripts.push(ManifestScript {
+                key,
+                executor: "preset".to_string(),
+                content_hash,
+                source_code,
+                requirements: Vec::new(),
+                used_by: used_by.into_iter().collect(),
+                role: Some("preset".to_string()),
             });
         }
 
@@ -1850,6 +1978,207 @@ fn sha256_hex_bytes(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// Statically extracts local Python module candidates from `import ...` and `from ... import ...`
+/// statements while skipping comments and triple-quoted docstrings.
+fn extract_python_local_imports(source: &str) -> Vec<String> {
+    let mut results: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut in_triple: Option<&'static str> = None;
+
+    let mut push_mod = |raw_mod: &str| {
+        let trimmed = raw_mod.trim().trim_start_matches('.');
+        if trimmed.is_empty() {
+            return;
+        }
+        // Validate identifier segments
+        let segments: Vec<&str> = trimmed.split('.').filter(|s| !s.is_empty()).collect();
+        if segments.is_empty()
+            || !segments.iter().all(|seg| {
+                seg.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+        {
+            return;
+        }
+        let full_rel = segments.join("/");
+        if seen.insert(full_rel.clone()) {
+            results.push(full_rel);
+        }
+        if segments.len() > 1 {
+            let root_seg = segments[0].to_string();
+            if seen.insert(root_seg.clone()) {
+                results.push(root_seg);
+            }
+        }
+    };
+
+    for raw_line in source.lines() {
+        let mut line = raw_line;
+
+        // Track multi-line triple-quoted strings (docstrings)
+        if let Some(delim) = in_triple {
+            if let Some(end_idx) = line.find(delim) {
+                line = &line[end_idx + 3..];
+                in_triple = None;
+            } else {
+                continue;
+            }
+        }
+
+        let trimmed_start = line.trim_start();
+        if trimmed_start.starts_with('#') || trimmed_start.is_empty() {
+            continue;
+        }
+
+        // Check if this line opens a triple-quoted string before any import
+        if trimmed_start.starts_with("\"\"\"") {
+            let rest = &trimmed_start[3..];
+            if !rest.contains("\"\"\"") {
+                in_triple = Some("\"\"\"");
+            }
+            continue;
+        }
+        if trimmed_start.starts_with("'''") {
+            let rest = &trimmed_start[3..];
+            if !rest.contains("'''") {
+                in_triple = Some("'''");
+            }
+            continue;
+        }
+
+        // Strip trailing inline comment
+        let code = trimmed_start.split('#').next().unwrap_or("").trim();
+        if code.is_empty() {
+            continue;
+        }
+
+        // Handle: from <module> import ...
+        if let Some(after_from) = code.strip_prefix("from ") {
+            if let Some(import_idx) = after_from.find(" import") {
+                let mod_part = after_from[..import_idx].trim();
+                push_mod(mod_part);
+            }
+            continue;
+        }
+
+        // Handle: import <mod1> [as <alias>], <mod2> ...
+        if let Some(after_import) = code.strip_prefix("import ") {
+            for part in after_import.split(',') {
+                let token = part.split_whitespace().next().unwrap_or("");
+                push_mod(token);
+            }
+        }
+    }
+
+    results
+}
+
+/// Extracts quoted string literals from a single line of Python source.
+fn extract_quoted_literals(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch == b'#' {
+            break;
+        }
+        if ch == b'"' || ch == b'\'' {
+            let quote = ch;
+            let start = i + 1;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    if let Ok(s) = std::str::from_utf8(&bytes[start..i]) {
+                        out.push(s.to_string());
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Statically discovers preset files inside `<scripts_root>/presets/` referenced by a Python script
+/// (e.g. `os.path.join(..., "presets", "hair_physics_presets.json")` or `"../presets/classification_rules.json"`).
+fn extract_preset_references(source: &str, scripts_root: &Path) -> Vec<PathBuf> {
+    let presets_dir = scripts_root.join("presets");
+    if !presets_dir.is_dir() {
+        return Vec::new();
+    }
+    let presets_canon = std::fs::canonicalize(&presets_dir)
+        .map(|p| strip_verbatim(&p))
+        .unwrap_or_else(|_| strip_verbatim(&presets_dir));
+
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    let mut try_register = |rel_under_presets: &str| {
+        let cleaned = rel_under_presets
+            .trim()
+            .replace('\\', "/")
+            .trim_start_matches('/')
+            .to_string();
+        if cleaned.is_empty() || cleaned.contains("..") {
+            return;
+        }
+        let candidate = presets_canon.join(&cleaned);
+        if !candidate.is_file() {
+            return;
+        }
+        let canon = std::fs::canonicalize(&candidate)
+            .map(|p| strip_verbatim(&p))
+            .unwrap_or_else(|_| strip_verbatim(&candidate));
+        if path_within_root(&presets_canon, &canon) && seen.insert(normalize_path_key(&canon)) {
+            found.push(canon);
+        }
+    };
+
+    for raw_line in source.lines() {
+        let literals = extract_quoted_literals(raw_line);
+        if literals.is_empty() {
+            continue;
+        }
+
+        for (idx, lit) in literals.iter().enumerate() {
+            let norm = lit.replace('\\', "/");
+            // Pattern 1: literal contains "presets/<subpath>" (e.g. "../presets/hair_physics_presets.json")
+            if let Some(pos) = norm.find("presets/") {
+                let sub = &norm[pos + "presets/".len()..];
+                try_register(sub);
+            }
+
+            // Pattern 2: os.path.join(..., "presets", "hair_physics_presets.json")
+            // or os.path.join(..., "presets", "export_scene.fbx", "DazUE5.py")
+            if norm.eq_ignore_ascii_case("presets") {
+                let mut joined = String::new();
+                for next_lit in literals.iter().skip(idx + 1).take(3) {
+                    let seg = next_lit.trim().replace('\\', "/");
+                    if seg.is_empty() || seg.starts_with('/') || seg.contains("..") {
+                        break;
+                    }
+                    if !joined.is_empty() {
+                        joined.push('/');
+                    }
+                    joined.push_str(&seg);
+                    try_register(&joined);
+                }
+            }
+        }
+    }
+
+    found
+}
+
 fn hash_file(path: &Path, max_hash_bytes: u64) -> (u64, String) {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
 
@@ -2077,5 +2406,133 @@ parameters:
         assert_eq!(manifest.assets.len(), 2);
         assert!(manifest.assets.iter().any(|a| a.relative_path == "assets/setup_pack.zip"));
         assert!(manifest.assets.iter().any(|a| a.relative_path == "assets/param_pack.zip"));
+    }
+
+    #[test]
+    fn extracts_python_local_imports_skipping_docstrings_and_comments() {
+        let src = r#"
+"""
+import fake_in_docstring
+from another_fake import nope
+"""
+import os, json
+# from commented_out import bad
+from _ue_import_common import (
+    ensure_folder,
+)
+import _dforce_duf_parser as dforce_duf_parser
+from .sub_helper import run_it
+"#;
+        let imports = extract_python_local_imports(src);
+        assert!(imports.contains(&"_ue_import_common".to_string()));
+        assert!(imports.contains(&"_dforce_duf_parser".to_string()));
+        assert!(imports.contains(&"sub_helper".to_string()));
+        assert!(!imports.contains(&"fake_in_docstring".to_string()));
+        assert!(!imports.contains(&"another_fake".to_string()));
+        assert!(!imports.contains(&"commented_out".to_string()));
+    }
+
+    #[test]
+    fn bundles_transitive_helpers_and_referenced_presets() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+
+        let scripts_dir = root.join("pipeline-scripts");
+        let unreal_dir = scripts_dir.join("unreal");
+        let presets_dir = scripts_dir.join("presets");
+        let comp_dir = root.join("pipelines").join("components");
+        std::fs::create_dir_all(&unreal_dir).expect("unreal dir");
+        std::fs::create_dir_all(&presets_dir).expect("presets dir");
+        std::fs::create_dir_all(&comp_dir).expect("comp dir");
+        std::fs::create_dir_all(root.join(".forgity")).expect(".forgity dir");
+
+        // Entry script imports _ue_import_common and reads ../presets/hair_physics_presets.json
+        let entry_path = unreal_dir.join("import_hair_groom.py");
+        std::fs::write(
+            &entry_path,
+            r#"
+import os
+from _ue_import_common import shared_fn
+def main():
+    preset_file = os.path.join(os.path.dirname(__file__), "..", "presets", "hair_physics_presets.json")
+    return {"preset": preset_file}
+"#,
+        )
+        .expect("write entry");
+
+        // Helper A transitively imports Helper B (circular back to A to verify no infinite loop)
+        std::fs::write(
+            unreal_dir.join("_ue_import_common.py"),
+            "import _ue_lowlevel\ndef shared_fn(): return _ue_lowlevel.val()\n",
+        )
+        .expect("write helper A");
+        std::fs::write(
+            unreal_dir.join("_ue_lowlevel.py"),
+            "import _ue_import_common\ndef val(): return 42\n",
+        )
+        .expect("write helper B");
+
+        // Referenced preset + unreferenced preset
+        std::fs::write(
+            presets_dir.join("hair_physics_presets.json"),
+            r#"{"presets": {"short": {}}}"#,
+        )
+        .expect("write referenced preset");
+        std::fs::write(
+            presets_dir.join("unused_preset.json"),
+            r#"{"unused": true}"#,
+        )
+        .expect("write unused preset");
+
+        // Seed workspace.db palette with entry script
+        let db = WorkspaceDb::open(root).expect("open db");
+        let palette = serde_json::json!({
+            "unreal/import_hair_groom": {
+                "key": "unreal/import_hair_groom",
+                "executor": "unreal",
+                "fullPath": entry_path.to_string_lossy().to_string(),
+            }
+        });
+        db.save_palette_json(&palette.to_string()).expect("save palette");
+
+        let comp_yaml = r#"
+nodes:
+  - id: start
+    tool: start
+  - id: groom
+    tool: local:unreal/import_hair_groom
+edges:
+  - from: start
+    to: groom
+"#;
+        std::fs::write(comp_dir.join("groom.component.yaml"), comp_yaml).expect("write comp");
+
+        let manifest = build_template_dependency_manifest(
+            root,
+            &["pipelines/components/groom.component.yaml".to_string()],
+            false,
+        );
+
+        let by_key: HashMap<&str, &ManifestScript> = manifest
+            .scripts
+            .iter()
+            .map(|s| (s.key.as_str(), s))
+            .collect();
+
+        assert!(by_key.contains_key("unreal/import_hair_groom"));
+        assert_eq!(by_key["unreal/import_hair_groom"].role.as_deref(), Some("entry"));
+
+        assert!(by_key.contains_key("unreal/_ue_import_common.py"));
+        assert_eq!(by_key["unreal/_ue_import_common.py"].executor, "helper");
+        assert_eq!(by_key["unreal/_ue_import_common.py"].role.as_deref(), Some("helper"));
+
+        assert!(by_key.contains_key("unreal/_ue_lowlevel.py"));
+        assert_eq!(by_key["unreal/_ue_lowlevel.py"].executor, "helper");
+
+        assert!(by_key.contains_key("presets/hair_physics_presets.json"));
+        assert_eq!(by_key["presets/hair_physics_presets.json"].executor, "preset");
+        assert_eq!(by_key["presets/hair_physics_presets.json"].role.as_deref(), Some("preset"));
+
+        assert!(!by_key.contains_key("presets/unused_preset.json"));
     }
 }
