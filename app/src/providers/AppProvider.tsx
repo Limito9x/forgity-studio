@@ -14,7 +14,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const info = await getLocalMachineInfo();
         if (cancelled || !info.hardwareFingerprint) return;
-        const effectiveMachineKey = info.machineKey || info.hardwareFingerprint;
+        const effectiveMachineKey =
+          info.hardwareFingerprint?.trim() || info.machineKey?.trim() || 'local-workstation';
         setCachedMachineKey(effectiveMachineKey);
         await customInstance({
           url: '/api/runners/check-in',

@@ -1,8 +1,11 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Sparkles, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useGetMyLibraryItem } from "@/gen/endpoints/templates/templates";
+import { customInstance, setCachedMachineKey } from "@/lib/api-client";
+import { useEffectiveMachineKey } from "@/lib/platform/filePickerStrategy";
+import type { TemplateLibraryItemDto } from "@/gen/model";
 import { PipelineCanvas } from "../../components/canvas/PipelineCanvas";
 import { PipelineWorkspaceProvider } from "../../context/PipelineWorkspaceContext";
 import { TemplateOutliner } from "../../components/templates/TemplateOutliner";
@@ -25,7 +28,19 @@ export function TemplateWorkbenchPage({
   libraryItemId,
 }: TemplateWorkbenchPageProps) {
   const navigate = useNavigate();
-  const { data: item, isLoading } = useGetMyLibraryItem(libraryItemId);
+  const { data: machineKey } = useEffectiveMachineKey();
+  const { data: item, isLoading } = useQuery({
+    queryKey: ["/api/templates/my-library", libraryItemId, machineKey],
+    queryFn: () => {
+      if (machineKey) setCachedMachineKey(machineKey);
+      return customInstance<TemplateLibraryItemDto>({
+        url: `/api/templates/my-library/${libraryItemId}`,
+        method: "GET",
+        params: machineKey ? { machineKey } : undefined,
+      });
+    },
+    enabled: Boolean(libraryItemId) && Boolean(machineKey),
+  });
   const [isForkModalOpen, setIsForkModalOpen] = useState(false);
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
 
