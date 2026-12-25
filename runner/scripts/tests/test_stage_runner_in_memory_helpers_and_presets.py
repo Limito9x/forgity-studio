@@ -105,6 +105,36 @@ class TestInMemoryHelpersAndPresets(unittest.TestCase):
 
             self.assertNotIn("_ue_import_common", sys.modules)
 
+    def test_parse_forgity_warning_and_stdout_interceptor(self):
+        self.assertEqual(
+            guest.parse_forgity_warning_line("::forgity-warning code=MAT_FALLBACK:: Using M_PBR_Prop"),
+            ("MAT_FALLBACK", "Using M_PBR_Prop"),
+        )
+        self.assertEqual(
+            guest.parse_forgity_warning_line("::forgity-warning:: Generic heads-up"),
+            ("WARNING", "Generic heads-up"),
+        )
+        self.assertIsNone(guest.parse_forgity_warning_line("Regular print output"))
+
+        sent = []
+
+        class DummyPipe:
+            def send(self, msg):
+                sent.append(msg)
+
+        import io
+        orig = io.StringIO()
+        interceptor = guest.ForgityStdoutInterceptor(orig, DummyPipe(), "node_1")
+        interceptor.write("Normal line\n::forgity-warning code=REFPOSE:: RefPose synced\n")
+        interceptor.flush()
+
+        warnings = [m for m in sent if m["type"] == "step_warning"]
+        logs = [m for m in sent if m["type"] == "step_log"]
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]["code"], "REFPOSE")
+        self.assertEqual(warnings[0]["message"], "RefPose synced")
+        self.assertEqual(len(logs), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

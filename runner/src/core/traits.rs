@@ -50,6 +50,20 @@ pub enum RunnerExecutionEvent {
         error_message: Option<String>,
         duration_ms: u64,
     },
+    NodeWarning {
+        run_id: String,
+        node_id: String,
+        code: String,
+        message: String,
+        timestamp_ms: u64,
+    },
+    RunLog {
+        run_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<String>,
+        stream: String,
+        line: String,
+    },
     RunCompleted {
         run_id: String,
         pipeline_id: String,

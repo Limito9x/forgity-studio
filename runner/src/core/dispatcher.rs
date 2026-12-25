@@ -687,6 +687,34 @@ impl StageDispatcher {
                                     }
                                 }
                             }
+                            GuestToHostMessage::StepWarning { step_execution_id, code, message } => {
+                                let ts_ms = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis() as u64)
+                                    .unwrap_or(0);
+                                warn!("[IPC] Warning ({}) on step '{}': {}", code, step_execution_id, message);
+                                let _ = self
+                                    .event_sink
+                                    .emit_pipeline_event(crate::core::traits::RunnerExecutionEvent::NodeWarning {
+                                        run_id: task.pipeline_execution_id.clone(),
+                                        node_id: step_execution_id,
+                                        code,
+                                        message,
+                                        timestamp_ms: ts_ms,
+                                    })
+                                    .await;
+                            }
+                            GuestToHostMessage::StepLog { step_execution_id, stream, line } => {
+                                let _ = self
+                                    .event_sink
+                                    .emit_pipeline_event(crate::core::traits::RunnerExecutionEvent::RunLog {
+                                        run_id: task.pipeline_execution_id.clone(),
+                                        node_id: Some(step_execution_id),
+                                        stream: if stream.is_empty() { "stdout".to_string() } else { stream },
+                                        line,
+                                    })
+                                    .await;
+                            }
                         }
                     }
 
@@ -887,6 +915,34 @@ impl StageDispatcher {
                                         }
                                     }
                                 }
+                            }
+                            GuestToHostMessage::StepWarning { step_execution_id, code, message } => {
+                                let ts_ms = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis() as u64)
+                                    .unwrap_or(0);
+                                warn!("[IPC] Warning ({}) on step '{}': {}", code, step_execution_id, message);
+                                let _ = self
+                                    .event_sink
+                                    .emit_pipeline_event(crate::core::traits::RunnerExecutionEvent::NodeWarning {
+                                        run_id: task.pipeline_execution_id.clone(),
+                                        node_id: step_execution_id,
+                                        code,
+                                        message,
+                                        timestamp_ms: ts_ms,
+                                    })
+                                    .await;
+                            }
+                            GuestToHostMessage::StepLog { step_execution_id, stream, line } => {
+                                let _ = self
+                                    .event_sink
+                                    .emit_pipeline_event(crate::core::traits::RunnerExecutionEvent::RunLog {
+                                        run_id: task.pipeline_execution_id.clone(),
+                                        node_id: Some(step_execution_id),
+                                        stream: if stream.is_empty() { "stdout".to_string() } else { stream },
+                                        line,
+                                    })
+                                    .await;
                             }
                         }
                     }

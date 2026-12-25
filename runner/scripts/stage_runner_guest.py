@@ -89,6 +89,105 @@ class PipelineHooks:
     def get_outputs(cls) -> Dict[str, Any]:
         return cls._current_step_outputs
 
+    @classmethod
+    def emit_warning(cls, code: str, message: str):
+        clean_code = (code or "WARNING").strip()
+        clean_msg = str(message or "").replace("\r", " ").replace("\n", " ").strip()
+        print(f"::forgity-warning code={clean_code}:: {clean_msg}", flush=True)
+
+
+def parse_forgity_warning_line(line: str) -> Optional[tuple[str, str]]:
+    """
+    Parses structured warning lines emitted to stdout:
+      ::forgity-warning code=MAT_FALLBACK:: Falling back to M_PBR_Prop
+      ::forgity-warning:: Some warning message
+    Returns (code, message) or None.
+    """
+    stripped = line.strip()
+    prefix = "::forgity-warning"
+    if not stripped.startswith(prefix):
+        return None
+    rest = stripped[len(prefix):]
+    sep_idx = rest.find("::")
+    if sep_idx < 0:
+        return None
+    header = rest[:sep_idx].strip()
+    message = rest[sep_idx + 2:].strip()
+    code = "WARNING"
+    if header:
+        for token in header.split():
+            if token.startswith("code="):
+                val = token[5:].strip().strip('"').strip("'")
+                if val:
+                    code = val
+    return (code, message or stripped)
+
+
+class ForgityStdoutInterceptor:
+    """Tees step stdout to the original stream while forwarding structured warnings and log lines over IPC."""
+
+    def __init__(self, orig_stream, pipe_client: PipeClient, step_id: str, max_log_lines: int = 500):
+        self._orig = orig_stream
+        self._client = pipe_client
+        self._step_id = step_id
+        self._buf = ""
+        self._log_count = 0
+        self._max_log_lines = max_log_lines
+
+    def write(self, data: str):
+        if not data:
+            return 0
+        try:
+            self._orig.write(data)
+        except Exception:
+            pass
+        self._buf += str(data)
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            self._handle_line(line)
+        return len(data)
+
+    def flush(self):
+        try:
+            self._orig.flush()
+        except Exception:
+            pass
+        if self._buf:
+            self._handle_line(self._buf)
+            self._buf = ""
+
+    def _handle_line(self, raw_line: str):
+        line = raw_line.rstrip("\r")
+        if not line.strip():
+            return
+        parsed_warn = parse_forgity_warning_line(line)
+        if parsed_warn:
+            code, msg = parsed_warn
+            try:
+                self._client.send({
+                    "type": "step_warning",
+                    "step_execution_id": self._step_id,
+                    "code": code,
+                    "message": msg,
+                })
+            except Exception:
+                pass
+        if self._log_count < self._max_log_lines:
+            self._log_count += 1
+            clipped = line[:400] + ("..." if len(line) > 400 else "")
+            try:
+                self._client.send({
+                    "type": "step_log",
+                    "step_execution_id": self._step_id,
+                    "stream": "stdout",
+                    "line": clipped,
+                })
+            except Exception:
+                pass
+
+    def __getattr__(self, name: str):
+        return getattr(self._orig, name)
+
 
 # Inject PipelineHooks into sys.modules so imported scripts can use:
 # 'from lib.pipeline_hooks import PipelineHooks' or 'from pipeline_hooks import PipelineHooks'
@@ -547,107 +646,113 @@ def main():
             step_outputs = {}
             step_succeeded = True
             step_err = None
-
-            if step.get("step_type") == "pure":
-                try:
-                    tool_key = step.get("entry_point") or ""
-                    res = execute_pure_step(tool_key, step_inputs)
-                    if isinstance(res, dict):
-                        step_outputs.update(res)
-                    all_step_outputs[step_id] = step_outputs
-                    print(f"[GuestRunner] Pure step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
-                except Exception as e:
-                    step_succeeded = False
-                    step_err = f"{e}\n{traceback.format_exc()}"
-                    overall_success = False
-                    error_msg = step_err
-                    print(f"[GuestRunner] ERROR in pure step '{step_name}': {step_err}", flush=True)
-            elif (step.get("inline_source") or step.get("inlineSource")) and isinstance(step.get("inline_source") or step.get("inlineSource"), str) and (step.get("inline_source") or step.get("inlineSource")).strip():
-                inline_source = step.get("inline_source") or step.get("inlineSource")
-                try:
-                    import types
-                    script_dir = os.path.dirname(os.path.abspath(script_path)) if script_path else ""
-                    if script_dir and os.path.isdir(script_dir) and script_dir not in sys.path:
-                        sys.path.insert(0, script_dir)
-                    if script_path and os.path.isdir(script_dir):
-                        resolved_file = script_path
-                    elif virtual_scripts_root:
-                        norm_skey = script_key.strip().replace("\\", "/").lstrip("/")
-                        if norm_skey:
-                            if not norm_skey.endswith(".py"):
-                                norm_skey = f"{norm_skey}.py"
-                            resolved_file = os.path.join(virtual_scripts_root, norm_skey)
+            prev_stdout = sys.stdout
+            stdout_interceptor = ForgityStdoutInterceptor(prev_stdout, client, step_id)
+            sys.stdout = stdout_interceptor
+            try:
+                if step.get("step_type") == "pure":
+                    try:
+                        tool_key = step.get("entry_point") or ""
+                        res = execute_pure_step(tool_key, step_inputs)
+                        if isinstance(res, dict):
+                            step_outputs.update(res)
+                        all_step_outputs[step_id] = step_outputs
+                        print(f"[GuestRunner] Pure step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
+                    except Exception as e:
+                        step_succeeded = False
+                        step_err = f"{e}\n{traceback.format_exc()}"
+                        overall_success = False
+                        error_msg = step_err
+                        print(f"[GuestRunner] ERROR in pure step '{step_name}': {step_err}", flush=True)
+                elif (step.get("inline_source") or step.get("inlineSource")) and isinstance(step.get("inline_source") or step.get("inlineSource"), str) and (step.get("inline_source") or step.get("inlineSource")).strip():
+                    inline_source = step.get("inline_source") or step.get("inlineSource")
+                    try:
+                        import types
+                        script_dir = os.path.dirname(os.path.abspath(script_path)) if script_path else ""
+                        if script_dir and os.path.isdir(script_dir) and script_dir not in sys.path:
+                            sys.path.insert(0, script_dir)
+                        if script_path and os.path.isdir(script_dir):
+                            resolved_file = script_path
+                        elif virtual_scripts_root:
+                            norm_skey = script_key.strip().replace("\\", "/").lstrip("/")
+                            if norm_skey:
+                                if not norm_skey.endswith(".py"):
+                                    norm_skey = f"{norm_skey}.py"
+                                resolved_file = os.path.join(virtual_scripts_root, norm_skey)
+                            else:
+                                resolved_file = os.path.join(virtual_scripts_root, stage_executor, f"{step_name}.py")
                         else:
-                            resolved_file = os.path.join(virtual_scripts_root, stage_executor, f"{step_name}.py")
-                    else:
-                        resolved_file = f"<cloud:{step_name}>"
-                    sys.argv = [resolved_file]
-                    module = types.ModuleType(f"cloud_step_{idx}")
-                    module.__file__ = resolved_file
-                    exec(compile(inline_source, module.__file__, "exec"), module.__dict__)
-                    res = call_script_main(module, step_inputs, module.__file__)
-                    if isinstance(res, dict):
-                        step_outputs.update(res)
-                    hook_outs = PipelineHooks.get_outputs()
-                    if hook_outs:
-                        step_outputs.update(hook_outs)
-                    all_step_outputs[step_id] = step_outputs
-                    print(f"[GuestRunner] In-RAM Cloud Step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
-                except Exception as e:
+                            resolved_file = f"<cloud:{step_name}>"
+                        sys.argv = [resolved_file]
+                        module = types.ModuleType(f"cloud_step_{idx}")
+                        module.__file__ = resolved_file
+                        exec(compile(inline_source, module.__file__, "exec"), module.__dict__)
+                        res = call_script_main(module, step_inputs, module.__file__)
+                        if isinstance(res, dict):
+                            step_outputs.update(res)
+                        hook_outs = PipelineHooks.get_outputs()
+                        if hook_outs:
+                            step_outputs.update(hook_outs)
+                        all_step_outputs[step_id] = step_outputs
+                        print(f"[GuestRunner] In-RAM Cloud Step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
+                    except Exception as e:
+                        step_succeeded = False
+                        step_err = f"{e}\n{traceback.format_exc()}"
+                        overall_success = False
+                        error_msg = step_err
+                        print(f"[GuestRunner] ERROR in cloud step '{step_name}': {step_err}", flush=True)
+                    finally:
+                        sys.argv = original_argv
+                elif script_path and os.path.exists(script_path):
+                    try:
+                        # Isolate sys.argv to avoid scripts reading host CLI flags like --pipe
+                        sys.argv = [script_path]
+
+                        # Ensure script directory is on sys.path
+                        script_dir = os.path.dirname(os.path.abspath(script_path))
+                        if script_dir not in sys.path:
+                            sys.path.insert(0, script_dir)
+
+                        # Load and execute module dynamically
+                        spec = importlib.util.spec_from_file_location(f"step_module_{idx}", script_path)
+                        if not spec or not spec.loader:
+                            raise ImportError(f"Could not load module spec for script: '{script_path}'")
+
+                        module = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(module)
+
+                        # Call main() or execute()
+                        res = call_script_main(module, step_inputs, script_path)
+
+                        if isinstance(res, dict):
+                            step_outputs.update(res)
+
+                        # Also collect any outputs set via PipelineHooks
+                        hook_outs = PipelineHooks.get_outputs()
+                        if hook_outs:
+                            step_outputs.update(hook_outs)
+
+                        all_step_outputs[step_id] = step_outputs
+
+                        print(f"[GuestRunner] Step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
+
+                    except Exception as e:
+                        step_succeeded = False
+                        step_err = f"{e}\n{traceback.format_exc()}"
+                        overall_success = False
+                        error_msg = step_err
+                        print(f"[GuestRunner] ERROR in step '{step_name}': {step_err}", flush=True)
+                    finally:
+                        sys.argv = original_argv
+                else:
                     step_succeeded = False
-                    step_err = f"{e}\n{traceback.format_exc()}"
+                    step_err = f"Script not found at: '{script_path}'"
                     overall_success = False
                     error_msg = step_err
-                    print(f"[GuestRunner] ERROR in cloud step '{step_name}': {step_err}", flush=True)
-                finally:
-                    sys.argv = original_argv
-            elif script_path and os.path.exists(script_path):
-                try:
-                    # Isolate sys.argv to avoid scripts reading host CLI flags like --pipe
-                    sys.argv = [script_path]
-
-                    # Ensure script directory is on sys.path
-                    script_dir = os.path.dirname(os.path.abspath(script_path))
-                    if script_dir not in sys.path:
-                        sys.path.insert(0, script_dir)
-
-                    # Load and execute module dynamically
-                    spec = importlib.util.spec_from_file_location(f"step_module_{idx}", script_path)
-                    if not spec or not spec.loader:
-                        raise ImportError(f"Could not load module spec for script: '{script_path}'")
-
-                    module = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(module)
-
-                    # Call main() or execute()
-                    res = call_script_main(module, step_inputs, script_path)
-
-                    if isinstance(res, dict):
-                        step_outputs.update(res)
-
-                    # Also collect any outputs set via PipelineHooks
-                    hook_outs = PipelineHooks.get_outputs()
-                    if hook_outs:
-                        step_outputs.update(hook_outs)
-
-                    all_step_outputs[step_id] = step_outputs
-
-                    print(f"[GuestRunner] Step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
-
-                except Exception as e:
-                    step_succeeded = False
-                    step_err = f"{e}\n{traceback.format_exc()}"
-                    overall_success = False
-                    error_msg = step_err
-                    print(f"[GuestRunner] ERROR in step '{step_name}': {step_err}", flush=True)
-                finally:
-                    sys.argv = original_argv
-            else:
-                step_succeeded = False
-                step_err = f"Script not found at: '{script_path}'"
-                overall_success = False
-                error_msg = step_err
-                print(f"[GuestRunner] ERROR: {step_err}", flush=True)
+                    print(f"[GuestRunner] ERROR: {step_err}", flush=True)
+            finally:
+                stdout_interceptor.flush()
+                sys.stdout = prev_stdout
 
             purge_blender_orphans()
 

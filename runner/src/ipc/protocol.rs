@@ -52,6 +52,20 @@ pub enum GuestToHostMessage {
         #[serde(default)]
         error_message: Option<String>,
     },
+    /// Structured business warning emitted by a script (e.g. `::forgity-warning code=...:: msg`)
+    StepWarning {
+        step_execution_id: String,
+        #[serde(default)]
+        code: String,
+        message: String,
+    },
+    /// Streamed stdout/stderr log line from a running step
+    StepLog {
+        step_execution_id: String,
+        #[serde(default)]
+        stream: String,
+        line: String,
+    },
 }
 
 /// Messages emitted from the Host Runner to the Guest DCC Subprocess.
