@@ -14,6 +14,7 @@ export const appConfig = {
     support: "forgity.studio@gmail.com",
     github: "https://github.com/Limito9x/automation-studio",
     discord: (import.meta.env.VITE_DISCORD_URL as string | undefined)?.trim() || "",
+    kofi: "https://ko-fi.com/forgitystudio",
   },
 } as const;
 

@@ -10,19 +10,23 @@ import { ExecutionStatus, mapExecutionStatus, usePipelineSignalR } from "../../.
 import { toast } from "sonner";
 import type { CustomPipelineNodeData } from "../nodes/types";
 import { appConfig } from "@/config/appConfig";
+import { openExternalUrl, sendDesktopNotification } from "@/lib/platform/desktopNotification";
 
-async function openDiscordUrl(url: string) {
-  if (!url) return;
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    try {
-      const { open } = await import("@tauri-apps/plugin-shell");
-      await open(url);
-      return;
-    } catch {
-      // fallback
-    }
-  }
-  window.open(url, "_blank", "noopener,noreferrer");
+export interface LocalExecutionWarning {
+  nodeId: string;
+  code: string;
+  message: string;
+  timestampMs: number;
+}
+
+function formatRunDurationShort(ms?: number | null): string {
+  if (!ms || ms <= 0) return "";
+  if (ms < 1000) return `${ms}ms`;
+  const secs = ms / 1000;
+  if (secs < 60) return `${secs.toFixed(1)}s`;
+  const mins = Math.floor(secs / 60);
+  const rem = Math.round(secs % 60);
+  return `${mins}m ${rem}s`;
 }
 
 interface UsePipelineLiveTrackingArgs {
@@ -42,7 +46,7 @@ export function usePipelineLiveTracking({
   );
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [drawerDefaultTab, setDrawerDefaultTab] = useState<
-    "history" | "inspect" | "logs"
+    "history" | "inspect" | "warnings" | "logs"
   >("logs");
   const [isExecutionRunning, setIsExecutionRunning] = useState<boolean>(false);
   const [activeRunningNodeId, setActiveRunningNodeId] = useState<string | null>(null);
@@ -60,8 +64,11 @@ export function usePipelineLiveTracking({
     Record<string, string | null>
   >({});
   const [localLogs, setLocalLogs] = useState<
-    Array<{ runId: string; line: string }>
+    Array<{ runId: string; line: string; stream?: string; nodeId?: string | null }>
   >([]);
+  const [localWarnings, setLocalWarnings] = useState<LocalExecutionWarning[]>([]);
+  const localWarningsRef = useRef<LocalExecutionWarning[]>([]);
+  const [quotaExhaustedMessage, setQuotaExhaustedMessage] = useState<string | null>(null);
   const [localRunStatus, setLocalRunStatus] = useState<
     "idle" | "running" | "succeeded" | "failed"
   >("idle");
@@ -93,6 +100,9 @@ export function usePipelineLiveTracking({
     setLiveNodeOutputs({});
     setLiveNodeErrors({});
     setLocalLogs([]);
+    setLocalWarnings([]);
+    localWarningsRef.current = [];
+    setQuotaExhaustedMessage(null);
     setLocalRunStatus("idle");
     setLocalRunError(null);
     setIsExecutionRunning(false);
@@ -131,6 +141,9 @@ export function usePipelineLiveTracking({
             setLiveNodeOutputs({});
             setLiveNodeErrors({});
             setLocalLogs([]);
+            setLocalWarnings([]);
+            localWarningsRef.current = [];
+            setQuotaExhaustedMessage(null);
             setLocalRunStatus("running");
             setLocalRunError(null);
             setIsExecutionRunning(true);
@@ -223,6 +236,20 @@ export function usePipelineLiveTracking({
             }
             break;
           }
+          case "node_warning": {
+            if (activeExecutionIdRef.current && payload.run_id && payload.run_id !== activeExecutionIdRef.current) {
+              break;
+            }
+            const item: LocalExecutionWarning = {
+              nodeId: String(payload.node_id || ""),
+              code: String(payload.code || "WARNING"),
+              message: String(payload.message || ""),
+              timestampMs: Number(payload.timestamp_ms || Date.now()),
+            };
+            localWarningsRef.current = [...localWarningsRef.current, item].slice(-200);
+            setLocalWarnings(localWarningsRef.current);
+            break;
+          }
           case "run_completed": {
             if (activeExecutionIdRef.current && payload.run_id && payload.run_id !== activeExecutionIdRef.current) {
               break;
@@ -231,11 +258,27 @@ export function usePipelineLiveTracking({
             setIsExecutionRunning(false);
             setActiveRunningNodeId(null);
             const ok = Boolean(payload.succeeded);
+            const durText = formatRunDurationShort(payload.duration_ms);
+            const warnCount = localWarningsRef.current.length;
             setLocalRunStatus(ok ? "succeeded" : "failed");
             void queryClient.invalidateQueries({ queryKey: ["/api/templates/my-library"] });
             if (ok) {
               setLocalRunError(null);
-              toast.success("Local Pipeline Succeeded");
+              const title =
+                warnCount > 0
+                  ? `Pipeline Succeeded (${warnCount} warning${warnCount > 1 ? "s" : ""})`
+                  : "Pipeline Succeeded";
+              const body = durText
+                ? `Completed in ${durText}${warnCount > 0 ? ` with ${warnCount} warning(s).` : "."}`
+                : warnCount > 0
+                  ? `Completed with ${warnCount} warning(s).`
+                  : "All steps completed successfully.";
+              if (warnCount > 0) {
+                toast.warning(title, { description: body });
+              } else {
+                toast.success(title, { description: body });
+              }
+              void sendDesktopNotification(`Forgity — ${title}`, body);
             } else {
               const errMsg = payload.error_message || "Local pipeline execution failed";
               setLocalRunError(errMsg);
@@ -252,18 +295,26 @@ export function usePipelineLiveTracking({
                 ...prev,
                 __run__: errMsg,
               }));
-              const isQuotaErr = /quota|limit/i.test(errMsg);
-              toast.error("Local Pipeline Failed", {
+              const isQuotaErr = /quota|limit|402/i.test(errMsg);
+              if (isQuotaErr) {
+                setQuotaExhaustedMessage(errMsg);
+              }
+              toast.error("Pipeline Failed", {
                 description: errMsg,
                 ...(isQuotaErr && appConfig.links.discord
                   ? {
                       action: {
                         label: "Join Discord",
-                        onClick: () => void openDiscordUrl(appConfig.links.discord),
+                        onClick: () => void openExternalUrl(appConfig.links.discord),
                       },
                     }
                   : {}),
               });
+              const shortErr = errMsg.length > 140 ? `${errMsg.slice(0, 140)}...` : errMsg;
+              void sendDesktopNotification(
+                "Forgity — Pipeline Failed",
+                durText ? `Failed after ${durText}: ${shortErr}` : shortErr
+              );
               setDrawerDefaultTab("logs");
               setIsDrawerOpen(true);
             }
@@ -272,7 +323,7 @@ export function usePipelineLiveTracking({
         }
       });
 
-      unlistenLog = await listen<{ runId: string; line: string }>(
+      unlistenLog = await listen<{ runId: string; line: string; stream?: string; nodeId?: string | null }>(
         "local-pipeline://log",
         (event) => {
           const item = event.payload;
@@ -524,7 +575,10 @@ export function usePipelineLiveTracking({
     liveNodeOutputs,
     liveNodeErrors,
     localLogs,
+    localWarnings,
     localRunStatus,
     localRunError,
+    quotaExhaustedMessage,
+    dismissQuotaExhausted: () => setQuotaExhaustedMessage(null),
   };
 }

@@ -24,6 +24,7 @@ import { PipelineParametersPanel, type ParameterTab } from "./PipelineParameters
 import { LiveExecutionDrawer } from "./LiveExecutionDrawer";
 import { ExecutionStatusBanner } from "./ExecutionStatusBanner";
 import { RunPipelineModal } from "../../dialogs/RunPipelineModal";
+import { QuotaExhaustedDialog } from "../../dialogs/QuotaExhaustedDialog";
 import { PipelineFormScopeProvider } from "../../form-scope/PipelineFormScope";
 import type { ExtendedPipelineGraphDto } from "../../hooks/usePipelineGraph";
 import {
@@ -465,6 +466,7 @@ function PipelineCanvasContent({
             onClose={() => setIsDrawerOpen(false)}
             defaultTab={live.drawerDefaultTab}
             localLogs={live.localLogs}
+            localWarnings={live.localWarnings}
             localRunStatus={live.localRunStatus}
             localRunError={live.localRunError}
             liveNodeStatuses={live.liveNodeStatuses}
@@ -473,6 +475,12 @@ function PipelineCanvasContent({
             nodes={draft.nodes}
           />
         )}
+
+        <QuotaExhaustedDialog
+          open={Boolean(live.quotaExhaustedMessage)}
+          errorMessage={live.quotaExhaustedMessage}
+          onClose={live.dismissQuotaExhausted}
+        />
 
         <RunPipelineModal
           pipelineId={graph.id}
