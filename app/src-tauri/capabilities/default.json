@@ -12,6 +12,7 @@
     "fs:default",
     "updater:default",
     "process:default",
+    "notification:default",
     {
       "identifier": "fs:allow-read-file",
       "allow": [{ "path": "**" }]
