@@ -572,13 +572,32 @@ pub fn analyze_local_scripts_native(
                 })
                 .unwrap_or_default();
 
+            let script_parent_dir = Path::new(&scanned.full_path).parent();
+            let folder_root_path = Path::new(&scanned.folder_root);
+            let is_local_sibling_module = |mod_name: &str| -> bool {
+                let trimmed = mod_name.trim();
+                if trimmed.is_empty() {
+                    return false;
+                }
+                let rel_py = format!("{}.py", trimmed.replace('.', "/"));
+                if let Some(parent) = script_parent_dir {
+                    if parent.join(&rel_py).is_file() {
+                        return true;
+                    }
+                }
+                folder_root_path.join(&rel_py).is_file()
+            };
+
             let dependencies = raw.get("dependencies")
                 .and_then(|v| v.as_array())
                 .map(|arr| {
-                    arr.iter().map(|d| ScriptDependencyDto {
-                        module: d.get("module").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        package_name: d.get("packageName").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    }).collect()
+                    arr.iter()
+                        .map(|d| ScriptDependencyDto {
+                            module: d.get("module").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            package_name: d.get("packageName").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        })
+                        .filter(|d| !is_local_sibling_module(&d.module) && !is_local_sibling_module(&d.package_name))
+                        .collect()
                 })
                 .unwrap_or_default();
 

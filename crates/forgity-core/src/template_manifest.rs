@@ -1479,6 +1479,26 @@ impl ManifestScanner {
             });
         }
 
+        // Strip local sibling/helper module names from pip requirements so runner never runs `pip install` on them
+        let mut local_module_names: HashSet<String> = HashSet::new();
+        for s in &scripts {
+            if s.executor.eq_ignore_ascii_case("preset") {
+                continue;
+            }
+            let norm = s.key.trim().replace('\\', "/");
+            let no_ext = norm.strip_suffix(".py").unwrap_or(&norm);
+            if let Some(stem) = no_ext.rsplit('/').next() {
+                if !stem.is_empty() {
+                    local_module_names.insert(stem.to_ascii_lowercase());
+                }
+            }
+            local_module_names.insert(no_ext.replace('/', ".").to_ascii_lowercase());
+        }
+        for s in &mut scripts {
+            s.requirements
+                .retain(|req| !local_module_names.contains(&req.trim().to_ascii_lowercase()));
+        }
+
         scripts.sort_by(|a, b| a.key.cmp(&b.key));
         scripts
     }

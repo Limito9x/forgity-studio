@@ -190,12 +190,46 @@ impl StageDispatcher {
             }
         }
 
-        // 2c. Collect and resolve isolated Python dependencies
+        // 2c. Collect and resolve isolated Python dependencies (excluding bundled local helper/sibling modules)
+        let mut bundled_local_modules: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        for key in task.helper_modules.keys() {
+            let norm = key.trim().replace('\\', "/");
+            let no_ext = norm.strip_suffix(".py").unwrap_or(&norm);
+            if let Some(stem) = no_ext.rsplit('/').next() {
+                if !stem.is_empty() {
+                    bundled_local_modules.insert(stem.to_ascii_lowercase());
+                }
+            }
+            bundled_local_modules.insert(no_ext.replace('/', ".").to_ascii_lowercase());
+        }
+        for step in &task.steps {
+            if let Some(ref sk) = step.script_key {
+                let norm = sk.trim().replace('\\', "/");
+                let no_ext = norm.strip_suffix(".py").unwrap_or(&norm);
+                if let Some(stem) = no_ext.rsplit('/').next() {
+                    if !stem.is_empty() {
+                        bundled_local_modules.insert(stem.to_ascii_lowercase());
+                    }
+                }
+            }
+            if !step.script_path.is_empty() {
+                if let Some(stem) = std::path::Path::new(&step.script_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                {
+                    bundled_local_modules.insert(stem.to_ascii_lowercase());
+                }
+            }
+        }
+
         let mut all_deps: Vec<String> = Vec::new();
         for step in &task.steps {
             for dep in &step.dependencies {
                 let trimmed = dep.trim();
-                if !trimmed.is_empty() {
+                if !trimmed.is_empty()
+                    && !bundled_local_modules.contains(&trimmed.to_ascii_lowercase())
+                {
                     all_deps.push(trimmed.to_string());
                 }
             }
