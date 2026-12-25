@@ -126,6 +126,9 @@ mod tests {
             grpc_endpoint: "http://localhost:50051".to_string(),
             environment_config: HashMap::new(),
             site_packages_path: None,
+            helper_modules: HashMap::new(),
+            preset_files: HashMap::new(),
+            virtual_scripts_root: None,
             steps: vec![],
             resolved_data: HashMap::new(),
         }

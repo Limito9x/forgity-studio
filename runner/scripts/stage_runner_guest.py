@@ -4,6 +4,7 @@ Executed inside Blender, Unreal Engine, or standalone Python subprocess.
 Communicates with Host Rust Daemon via Windows Named Pipe / Unix Domain Socket (NDJSON).
 Zero external dependencies (pure Python standard library).
 """
+import importlib.abc
 import importlib.util
 import inspect
 import io
@@ -355,6 +356,79 @@ def purge_blender_orphans():
         pass
 
 
+class ForgityInMemoryFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """
+    In-memory Python module finder/loader for bundled Cloud Template helpers.
+    Keeps helper source code strictly in RAM (zero disk writes) and cleans up
+    sys.meta_path / sys.modules on uninstall for warm resident DCC safety.
+    """
+
+    def __init__(
+        self,
+        helper_modules: Dict[str, str],
+        current_executor: str = "",
+        virtual_scripts_root: Optional[str] = None,
+    ):
+        self._modules: Dict[str, tuple[str, str]] = {}
+        self._loaded_names: list[str] = []
+        self._virtual_root = virtual_scripts_root or ""
+        exec_prefix = (current_executor or "").strip().lower()
+
+        # First pass: register all helpers by qualified name and bare stem
+        for raw_key, source in (helper_modules or {}).items():
+            if not isinstance(raw_key, str) or not isinstance(source, str):
+                continue
+            norm_key = raw_key.strip().replace("\\", "/").lstrip("/")
+            if not norm_key:
+                continue
+            rel_no_ext = norm_key[:-3] if norm_key.endswith(".py") else norm_key
+            dotted = rel_no_ext.replace("/", ".")
+            stem = rel_no_ext.rsplit("/", 1)[-1]
+            vpath = (
+                os.path.join(self._virtual_root, norm_key)
+                if self._virtual_root
+                else f"<cloud-helper:{norm_key}>"
+            )
+            self._modules[dotted] = (source, vpath)
+            is_preferred = bool(exec_prefix) and norm_key.lower().startswith(f"{exec_prefix}/")
+            if stem not in self._modules or is_preferred:
+                self._modules[stem] = (source, vpath)
+
+    def install(self):
+        if self._modules and self not in sys.meta_path:
+            sys.meta_path.insert(0, self)
+
+    def uninstall(self):
+        if self in sys.meta_path:
+            try:
+                sys.meta_path.remove(self)
+            except ValueError:
+                pass
+        for mod_name in self._loaded_names:
+            sys.modules.pop(mod_name, None)
+        self._loaded_names.clear()
+
+    def find_spec(self, fullname, path=None, target=None):
+        entry = self._modules.get(fullname)
+        if not entry:
+            return None
+        _, vpath = entry
+        return importlib.util.spec_from_loader(fullname, self, origin=vpath)
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        entry = self._modules.get(module.__name__)
+        if not entry:
+            raise ImportError(f"Cloud helper module '{module.__name__}' not found")
+        source, vpath = entry
+        module.__file__ = vpath
+        if module.__name__ not in self._loaded_names:
+            self._loaded_names.append(module.__name__)
+        exec(compile(source, vpath, "exec"), module.__dict__)
+
+
 def inject_site_packages(site_packages):
     if not site_packages:
         return
@@ -415,6 +489,9 @@ def main():
 
     steps = task_data.get("steps", [])
     resolved_data = task_data.get("resolved_data", {})
+    helper_modules = task_data.get("helper_modules") or task_data.get("helperModules") or {}
+    virtual_scripts_root = task_data.get("virtual_scripts_root") or task_data.get("virtualScriptsRoot") or ""
+    stage_executor = task_data.get("executor") or dcc_name
 
     # Cache packages take precedence over packages bundled with the DCC.
     try:
@@ -424,145 +501,168 @@ def main():
                      "error_message": f"Could not inject isolated Python packages: {error}"})
         client.close()
         raise SystemExit(1)
+
+    in_memory_finder = ForgityInMemoryFinder(
+        helper_modules=helper_modules,
+        current_executor=stage_executor,
+        virtual_scripts_root=virtual_scripts_root,
+    )
+    in_memory_finder.install()
+
     all_step_outputs = {}
     overall_success = True
     error_msg = None
 
     print(f"[GuestRunner] Initialized DCC guest session for '{dcc_name}' with {len(steps)} step(s).", flush=True)
 
-    # 3. Iterate through steps
-    for idx, step in enumerate(steps):
-        step_id = step.get("step_execution_id", f"step_{idx}")
-        step_name = step.get("name") or step_id
-        script_path = step.get("script_path")
+    try:
+        # 3. Iterate through steps
+        for idx, step in enumerate(steps):
+            step_id = step.get("step_execution_id", f"step_{idx}")
+            step_name = step.get("name") or step_id
+            script_path = step.get("script_path")
+            script_key = step.get("script_key") or step.get("scriptKey") or ""
 
-        client.send({
-            "type": "step_started",
-            "step_execution_id": step_id,
-            "step_index": idx
-        })
+            client.send({
+                "type": "step_started",
+                "step_execution_id": step_id,
+                "step_index": idx
+            })
 
-        client.send({
-            "type": "step_progress",
-            "step_execution_id": step_id,
-            "status": "Running",
-            "progress": 0.5,
-            "message": f"Processing step {step_name}..."
-        })
+            client.send({
+                "type": "step_progress",
+                "step_execution_id": step_id,
+                "status": "Running",
+                "progress": 0.5,
+                "message": f"Processing step {step_name}..."
+            })
 
-        # Resolve inputs ($ref, $data) & intra-stage mappings
-        step_inputs_raw = step.get("inputs", {})
-        step_inputs = resolve_step_inputs(step_inputs_raw, all_step_outputs, resolved_data)
-        step_inputs = apply_input_mappings(step, step_inputs, all_step_outputs)
+            # Resolve inputs ($ref, $data) & intra-stage mappings
+            step_inputs_raw = step.get("inputs", {})
+            step_inputs = resolve_step_inputs(step_inputs_raw, all_step_outputs, resolved_data)
+            step_inputs = apply_input_mappings(step, step_inputs, all_step_outputs)
 
-        PipelineHooks.set_step_context(step_id, step_inputs)
+            PipelineHooks.set_step_context(step_id, step_inputs)
 
-        step_outputs = {}
-        step_succeeded = True
-        step_err = None
+            step_outputs = {}
+            step_succeeded = True
+            step_err = None
 
-        if step.get("step_type") == "pure":
-            try:
-                tool_key = step.get("entry_point") or ""
-                res = execute_pure_step(tool_key, step_inputs)
-                if isinstance(res, dict):
-                    step_outputs.update(res)
-                all_step_outputs[step_id] = step_outputs
-                print(f"[GuestRunner] Pure step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
-            except Exception as e:
+            if step.get("step_type") == "pure":
+                try:
+                    tool_key = step.get("entry_point") or ""
+                    res = execute_pure_step(tool_key, step_inputs)
+                    if isinstance(res, dict):
+                        step_outputs.update(res)
+                    all_step_outputs[step_id] = step_outputs
+                    print(f"[GuestRunner] Pure step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
+                except Exception as e:
+                    step_succeeded = False
+                    step_err = f"{e}\n{traceback.format_exc()}"
+                    overall_success = False
+                    error_msg = step_err
+                    print(f"[GuestRunner] ERROR in pure step '{step_name}': {step_err}", flush=True)
+            elif (step.get("inline_source") or step.get("inlineSource")) and isinstance(step.get("inline_source") or step.get("inlineSource"), str) and (step.get("inline_source") or step.get("inlineSource")).strip():
+                inline_source = step.get("inline_source") or step.get("inlineSource")
+                try:
+                    import types
+                    script_dir = os.path.dirname(os.path.abspath(script_path)) if script_path else ""
+                    if script_dir and os.path.isdir(script_dir) and script_dir not in sys.path:
+                        sys.path.insert(0, script_dir)
+                    if script_path and os.path.isdir(script_dir):
+                        resolved_file = script_path
+                    elif virtual_scripts_root:
+                        norm_skey = script_key.strip().replace("\\", "/").lstrip("/")
+                        if norm_skey:
+                            if not norm_skey.endswith(".py"):
+                                norm_skey = f"{norm_skey}.py"
+                            resolved_file = os.path.join(virtual_scripts_root, norm_skey)
+                        else:
+                            resolved_file = os.path.join(virtual_scripts_root, stage_executor, f"{step_name}.py")
+                    else:
+                        resolved_file = f"<cloud:{step_name}>"
+                    sys.argv = [resolved_file]
+                    module = types.ModuleType(f"cloud_step_{idx}")
+                    module.__file__ = resolved_file
+                    exec(compile(inline_source, module.__file__, "exec"), module.__dict__)
+                    res = call_script_main(module, step_inputs, module.__file__)
+                    if isinstance(res, dict):
+                        step_outputs.update(res)
+                    hook_outs = PipelineHooks.get_outputs()
+                    if hook_outs:
+                        step_outputs.update(hook_outs)
+                    all_step_outputs[step_id] = step_outputs
+                    print(f"[GuestRunner] In-RAM Cloud Step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
+                except Exception as e:
+                    step_succeeded = False
+                    step_err = f"{e}\n{traceback.format_exc()}"
+                    overall_success = False
+                    error_msg = step_err
+                    print(f"[GuestRunner] ERROR in cloud step '{step_name}': {step_err}", flush=True)
+                finally:
+                    sys.argv = original_argv
+            elif script_path and os.path.exists(script_path):
+                try:
+                    # Isolate sys.argv to avoid scripts reading host CLI flags like --pipe
+                    sys.argv = [script_path]
+
+                    # Ensure script directory is on sys.path
+                    script_dir = os.path.dirname(os.path.abspath(script_path))
+                    if script_dir not in sys.path:
+                        sys.path.insert(0, script_dir)
+
+                    # Load and execute module dynamically
+                    spec = importlib.util.spec_from_file_location(f"step_module_{idx}", script_path)
+                    if not spec or not spec.loader:
+                        raise ImportError(f"Could not load module spec for script: '{script_path}'")
+
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+
+                    # Call main() or execute()
+                    res = call_script_main(module, step_inputs, script_path)
+
+                    if isinstance(res, dict):
+                        step_outputs.update(res)
+
+                    # Also collect any outputs set via PipelineHooks
+                    hook_outs = PipelineHooks.get_outputs()
+                    if hook_outs:
+                        step_outputs.update(hook_outs)
+
+                    all_step_outputs[step_id] = step_outputs
+
+                    print(f"[GuestRunner] Step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
+
+                except Exception as e:
+                    step_succeeded = False
+                    step_err = f"{e}\n{traceback.format_exc()}"
+                    overall_success = False
+                    error_msg = step_err
+                    print(f"[GuestRunner] ERROR in step '{step_name}': {step_err}", flush=True)
+                finally:
+                    sys.argv = original_argv
+            else:
                 step_succeeded = False
-                step_err = f"{e}\n{traceback.format_exc()}"
+                step_err = f"Script not found at: '{script_path}'"
                 overall_success = False
                 error_msg = step_err
-                print(f"[GuestRunner] ERROR in pure step '{step_name}': {step_err}", flush=True)
-        elif (step.get("inline_source") or step.get("inlineSource")) and isinstance(step.get("inline_source") or step.get("inlineSource"), str) and (step.get("inline_source") or step.get("inlineSource")).strip():
-            inline_source = step.get("inline_source") or step.get("inlineSource")
-            try:
-                import types
-                script_dir = os.path.dirname(os.path.abspath(script_path)) if script_path else ""
-                if script_dir and os.path.isdir(script_dir) and script_dir not in sys.path:
-                    sys.path.insert(0, script_dir)
-                resolved_file = script_path if (script_path and os.path.isdir(script_dir)) else f"<cloud:{step_name}>"
-                sys.argv = [resolved_file]
-                module = types.ModuleType(f"cloud_step_{idx}")
-                module.__file__ = resolved_file
-                exec(compile(inline_source, module.__file__, "exec"), module.__dict__)
-                res = call_script_main(module, step_inputs, module.__file__)
-                if isinstance(res, dict):
-                    step_outputs.update(res)
-                hook_outs = PipelineHooks.get_outputs()
-                if hook_outs:
-                    step_outputs.update(hook_outs)
-                all_step_outputs[step_id] = step_outputs
-                print(f"[GuestRunner] In-RAM Cloud Step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
-            except Exception as e:
-                step_succeeded = False
-                step_err = f"{e}\n{traceback.format_exc()}"
-                overall_success = False
-                error_msg = step_err
-                print(f"[GuestRunner] ERROR in cloud step '{step_name}': {step_err}", flush=True)
-            finally:
-                sys.argv = original_argv
-        elif script_path and os.path.exists(script_path):
-            try:
-                # Isolate sys.argv to avoid scripts reading host CLI flags like --pipe
-                sys.argv = [script_path]
+                print(f"[GuestRunner] ERROR: {step_err}", flush=True)
 
-                # Ensure script directory is on sys.path
-                script_dir = os.path.dirname(os.path.abspath(script_path))
-                if script_dir not in sys.path:
-                    sys.path.insert(0, script_dir)
+            purge_blender_orphans()
 
-                # Load and execute module dynamically
-                spec = importlib.util.spec_from_file_location(f"step_module_{idx}", script_path)
-                if not spec or not spec.loader:
-                    raise ImportError(f"Could not load module spec for script: '{script_path}'")
+            client.send({
+                "type": "step_completed",
+                "step_execution_id": step_id,
+                "succeeded": step_succeeded,
+                "outputs": step_outputs,
+                "error_message": step_err
+            })
 
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
-
-                # Call main() or execute()
-                res = call_script_main(module, step_inputs, script_path)
-
-                if isinstance(res, dict):
-                    step_outputs.update(res)
-
-                # Also collect any outputs set via PipelineHooks
-                hook_outs = PipelineHooks.get_outputs()
-                if hook_outs:
-                    step_outputs.update(hook_outs)
-
-                all_step_outputs[step_id] = step_outputs
-
-                print(f"[GuestRunner] Step '{step_name}' completed. Outputs: {list(step_outputs.keys())}", flush=True)
-
-            except Exception as e:
-                step_succeeded = False
-                step_err = f"{e}\n{traceback.format_exc()}"
-                overall_success = False
-                error_msg = step_err
-                print(f"[GuestRunner] ERROR in step '{step_name}': {step_err}", flush=True)
-            finally:
-                sys.argv = original_argv
-        else:
-            step_succeeded = False
-            step_err = f"Script not found at: '{script_path}'"
-            overall_success = False
-            error_msg = step_err
-            print(f"[GuestRunner] ERROR: {step_err}", flush=True)
-
-        purge_blender_orphans()
-
-        client.send({
-            "type": "step_completed",
-            "step_execution_id": step_id,
-            "succeeded": step_succeeded,
-            "outputs": step_outputs,
-            "error_message": step_err
-        })
-
-        if not step_succeeded:
-            break
+            if not step_succeeded:
+                break
+    finally:
+        in_memory_finder.uninstall()
 
     # 4. Finish Stage
     client.send({

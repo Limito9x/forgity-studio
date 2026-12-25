@@ -211,12 +211,27 @@ pub struct ResolvedConstantSpec {
     pub template_vars: Vec<String>,
 }
 
+/// Shared Python helpers (in-RAM only) and preset files resolved for a Cloud Template stage.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageSupportFiles {
+    #[serde(default)]
+    pub helper_modules: HashMap<String, String>,
+    #[serde(default)]
+    pub preset_files: HashMap<String, String>,
+}
+
 /// Cổng tra cứu tài nguyên cho Engine (tách Orchestrator khỏi nguồn dữ liệu: Bundle DTO vs SQLite vs Cloud).
 #[async_trait]
 pub trait ResourceResolver: Send + Sync {
     fn resolve_script(&self, tool_ref: &str) -> Result<ResolvedScript>;
     fn resolve_component(&self, component_ref: &str) -> Result<DagPipelineDocument>;
     fn resolve_constant_spec(&self, constant_ref: &str) -> Result<Option<ResolvedConstantSpec>>;
+
+    /// Returns shared in-RAM Python helper modules and preset files acquired for the current template.
+    fn resolve_support_files(&self) -> StageSupportFiles {
+        StageSupportFiles::default()
+    }
 
     /// Pre-flight kiểm tra toàn bộ script trong Component trước khi chạy:
     /// Nếu phát hiện script không thuộc workspace (thiếu file local, chỉ có content_hash),

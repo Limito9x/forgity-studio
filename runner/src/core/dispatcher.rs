@@ -304,9 +304,20 @@ impl StageDispatcher {
             &self.storage, &task.executor, &exe_path, &all_deps,
         ).await?.map(|path| path.to_string_lossy().to_string());
 
-        // 5. Prepare temp working directory and task.json
+        // 5. Prepare temp working directory, preset sandbox (if any), and task.json
         let temp_dir = PathBuf::from("temp").join(&stage_id);
         create_dir_all(&temp_dir).await.ok();
+        let preset_sandbox_dir = if !task.preset_files.is_empty() {
+            let sandbox = materialize_preset_sandbox(&temp_dir, &task.preset_files).await?;
+            let abs_sandbox = crate::storage::cache::normalize_absolute_path(
+                std::fs::canonicalize(&sandbox).unwrap_or(sandbox.clone()),
+            );
+            task.virtual_scripts_root = Some(abs_sandbox.to_string_lossy().to_string());
+            task.preset_files.clear();
+            Some(sandbox)
+        } else {
+            None
+        };
         let task_json_path = temp_dir.join("task.json");
         let task_bytes = serde_json::to_vec_pretty(&task)?;
         let mut file = File::create(&task_json_path)
@@ -453,6 +464,10 @@ impl StageDispatcher {
                 self.active_stages.unregister(&stage_id).await;
                 self.dcc_pool.release(&session_key, false).await;
                 pipe_handle.abort();
+                let _ = remove_file(&task_json_path).await;
+                if let Some(ref sandbox) = preset_sandbox_dir {
+                    let _ = tokio::fs::remove_dir_all(sandbox).await;
+                }
                 return Err(error).context("Failed to send RunStage to resident DCC");
             }
 
@@ -885,8 +900,11 @@ impl StageDispatcher {
         // Wait brief moment for any remaining pipe cleanup
         pipe_handle.abort();
 
-        // 11. Clean up temp task file and executor artifacts
+        // 11. Clean up temp task file, preset sandbox, and executor artifacts
         let _ = remove_file(&task_json_path).await;
+        if let Some(ref sandbox) = preset_sandbox_dir {
+            let _ = tokio::fs::remove_dir_all(sandbox).await;
+        }
         let _ = executor.cleanup(&task);
 
         let result = StageResultMessage {
@@ -907,5 +925,84 @@ impl StageDispatcher {
         self.event_sink.emit_stage_result(&result).await?;
 
         Ok(result)
+    }
+}
+
+/// Materializes bundled template preset files into `<temp_dir>/sandbox/<relative_path>`,
+/// rejecting any path traversal or absolute path attempts.
+pub(crate) async fn materialize_preset_sandbox(
+    temp_dir: &std::path::Path,
+    preset_files: &HashMap<String, String>,
+) -> Result<PathBuf> {
+    use std::path::{Component, Path};
+
+    let sandbox_dir = temp_dir.join("sandbox");
+    create_dir_all(&sandbox_dir).await?;
+
+    for (rel_key, content) in preset_files {
+        let normalized = rel_key.trim().replace('\\', "/");
+        if normalized.is_empty() || normalized.starts_with('/') {
+            anyhow::bail!("Invalid preset relative path '{}'", rel_key);
+        }
+
+        let mut clean_rel = PathBuf::new();
+        for comp in Path::new(&normalized).components() {
+            match comp {
+                Component::Normal(part) => clean_rel.push(part),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    anyhow::bail!("Path traversal rejected for preset '{}'", rel_key);
+                }
+            }
+        }
+
+        if clean_rel.as_os_str().is_empty() {
+            anyhow::bail!("Empty preset relative path '{}'", rel_key);
+        }
+
+        let dest = sandbox_dir.join(&clean_rel);
+        if let Some(parent) = dest.parent() {
+            create_dir_all(parent).await?;
+        }
+        tokio::fs::write(&dest, content.as_bytes())
+            .await
+            .with_context(|| format!("Failed to write preset file to {:?}", dest))?;
+    }
+
+    Ok(sandbox_dir)
+}
+
+#[cfg(test)]
+mod preset_sandbox_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_materialize_preset_sandbox_writes_valid_presets() {
+        let base = std::env::temp_dir().join(format!("forgity_sandbox_{}", uuid::Uuid::new_v4()));
+        let mut presets = HashMap::new();
+        presets.insert(
+            "presets/hair_physics_presets.json".to_string(),
+            r#"{"presets": {"short": {}}}"#.to_string(),
+        );
+        let sandbox = materialize_preset_sandbox(&base, &presets)
+            .await
+            .expect("materialize");
+        let file = sandbox.join("presets").join("hair_physics_presets.json");
+        assert!(file.is_file());
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("read"),
+            r#"{"presets": {"short": {}}}"#
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn test_materialize_preset_sandbox_rejects_traversal() {
+        let base = std::env::temp_dir().join(format!("forgity_sandbox_bad_{}", uuid::Uuid::new_v4()));
+        let mut presets = HashMap::new();
+        presets.insert("../escape.json".to_string(), "{}".to_string());
+        let res = materialize_preset_sandbox(&base, &presets).await;
+        assert!(res.is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

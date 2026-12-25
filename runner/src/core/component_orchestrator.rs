@@ -406,7 +406,7 @@ impl ComponentOrchestrator {
         };
 
         // Kiểm tra xem các Exec nodes có dùng chung 1 DCC host (blender hoặc unreal), cho phép python chạy ké
-        let mut resolved_execs: HashMap<String, (String, Option<String>, String, HashMap<String, Value>, Vec<String>)> = HashMap::new();
+        let mut resolved_execs: HashMap<String, (String, Option<String>, Option<String>, String, HashMap<String, Value>, Vec<String>)> = HashMap::new();
         let mut host_dcc_executor: Option<String> = None;
         for node in &doc.nodes {
             if is_start_node(node) || is_end_node(node) || is_pure_node(node) {
@@ -415,6 +415,7 @@ impl ComponentOrchestrator {
             let resolved = match self.resolver.resolve_script(&node.tool) {
                 Ok(r) => (
                     r.full_path.to_string_lossy().to_string(),
+                    Some(r.key),
                     r.inline_source,
                     node.executor.clone().unwrap_or(r.executor),
                     r.default_inputs,
@@ -427,13 +428,13 @@ impl ComponentOrchestrator {
                             .clone()
                             .or_else(|| doc.executor.clone())
                             .unwrap_or_else(|| "python".to_string());
-                        (meta_path.to_string(), None, ex, HashMap::new(), Vec::new())
+                        (meta_path.to_string(), None, None, ex, HashMap::new(), Vec::new())
                     } else {
                         return Ok(None);
                     }
                 }
             };
-            let exec_lower = resolved.2.to_lowercase();
+            let exec_lower = resolved.3.to_lowercase();
             if exec_lower != "python" {
                 match &host_dcc_executor {
                     Some(existing) if existing != &exec_lower => return Ok(None),
@@ -476,12 +477,14 @@ impl ComponentOrchestrator {
             let is_pure = is_pure_node(&node_def);
             let mut inputs = HashMap::new();
             let mut script_path = String::new();
+            let mut script_key: Option<String> = None;
             let mut inline_source: Option<String> = None;
             let mut dependencies = Vec::new();
 
             if !is_pure {
-                if let Some((path, inline_src, _exec, defaults, deps)) = resolved_execs.get(&node_def.id) {
+                if let Some((path, key_opt, inline_src, _exec, defaults, deps)) = resolved_execs.get(&node_def.id) {
                     script_path = path.clone();
+                    script_key = key_opt.clone();
                     inline_source = inline_src.clone();
                     dependencies = deps.clone();
                     for (k, v) in defaults {
@@ -532,6 +535,7 @@ impl ComponentOrchestrator {
                 step_type: if is_pure { "pure".to_string() } else { "script".to_string() },
                 name: node_def.label.clone().unwrap_or_else(|| node_def.id.clone()),
                 script_path,
+                script_key,
                 inline_source,
                 script_url: None,
                 script_hash: None,
@@ -561,6 +565,7 @@ impl ComponentOrchestrator {
             None => format!("{}_{}", run_id, target_executor),
         };
 
+        let support_files = self.resolver.resolve_support_files();
         let task = StageTaskMessage {
             stage_execution_id: stage_id,
             pipeline_execution_id: run_id.to_string(),
@@ -577,6 +582,9 @@ impl ComponentOrchestrator {
                 HashMap::new()
             },
             site_packages_path: None,
+            helper_modules: support_files.helper_modules,
+            preset_files: support_files.preset_files,
+            virtual_scripts_root: None,
         };
 
         let stage_result = tokio::select! {
@@ -651,10 +659,11 @@ impl ComponentOrchestrator {
             .await;
 
         // Resolve script path & executor từ workspace.db (hoặc fallback từ metadata nếu test)
-        let (script_path, inline_source, executor, script_defaults, dependencies) =
+        let (script_path, script_key, inline_source, executor, script_defaults, dependencies) =
             match resolver.resolve_script(&node_def.tool) {
                 Ok(resolved) => (
                     resolved.full_path.to_string_lossy().to_string(),
+                    Some(resolved.key),
                     resolved.inline_source,
                     node_def
                         .executor
@@ -667,6 +676,7 @@ impl ComponentOrchestrator {
                     if let Some(meta_path) = node_def.metadata.get("script_path").and_then(|v| v.as_str()) {
                         (
                             meta_path.to_string(),
+                            None,
                             None,
                             node_def
                                 .executor
@@ -703,6 +713,7 @@ impl ComponentOrchestrator {
             None => format!("{}_{}", run_id, node_def.id),
         };
 
+        let support_files = resolver.resolve_support_files();
         let task = StageTaskMessage {
             stage_execution_id: stage_id,
             pipeline_execution_id: run_id.to_string(),
@@ -716,6 +727,7 @@ impl ComponentOrchestrator {
                 step_type: "script".to_string(),
                 name: node_def.label.clone().unwrap_or_else(|| node_def.id.clone()),
                 script_path,
+                script_key,
                 inline_source,
                 script_url: None,
                 script_hash: None,
@@ -738,6 +750,9 @@ impl ComponentOrchestrator {
                 HashMap::new()
             },
             site_packages_path: None,
+            helper_modules: support_files.helper_modules,
+            preset_files: support_files.preset_files,
+            virtual_scripts_root: None,
         };
 
         let stage_result = dispatcher.dispatch_stage(task).await?;
