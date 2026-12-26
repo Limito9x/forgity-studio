@@ -24,7 +24,6 @@ import {
   type IngestionActiveTab,
 } from "../script-ingestion/deck-workspace/WorkspaceHeader";
 import { VisualPinMapperTab } from "../script-ingestion/deck-workspace/VisualPinMapperTab";
-import { ScriptCodeViewerTab } from "../script-ingestion/deck-workspace/ScriptCodeViewerTab";
 import { ImpactReconciliationTab } from "../script-ingestion/deck-workspace/ImpactReconciliationTab";
 import type {
   StagedScriptItem,
@@ -242,6 +241,9 @@ export function LocalNodePaletteWorkbench({
           direction: "Input",
           label: p.label,
           primitiveType: p.primitiveType as any,
+          cardinality: (p.cardinality ?? "Single") as any,
+          keyType: p.keyType ?? null,
+          valueType: p.valueType ?? null,
           structType: p.structType ?? null,
           isRequired: Boolean(p.isRequired),
           defaultValue: p.defaultValue ?? null,
@@ -254,6 +256,9 @@ export function LocalNodePaletteWorkbench({
           direction: "Output",
           label: p.label,
           primitiveType: p.primitiveType as any,
+          cardinality: (p.cardinality ?? "Single") as any,
+          keyType: p.keyType ?? null,
+          valueType: p.valueType ?? null,
           structType: p.structType ?? null,
           isRequired: Boolean(p.isRequired),
           defaultValue: p.defaultValue ?? null,
@@ -289,6 +294,9 @@ export function LocalNodePaletteWorkbench({
                 id: p.id,
                 label: p.label,
                 primitiveType: p.primitiveType as any,
+                cardinality: (p.cardinality ?? "Single") as any,
+                keyType: (p as any).keyType ?? undefined,
+                valueType: (p as any).valueType ?? undefined,
                 structType: p.structType ?? undefined,
                 isRequired: Boolean(p.isRequired),
                 defaultValue: p.defaultValue,
@@ -299,6 +307,9 @@ export function LocalNodePaletteWorkbench({
                 id: p.id,
                 label: p.label,
                 primitiveType: p.primitiveType as any,
+                cardinality: (p.cardinality ?? "Single") as any,
+                keyType: (p as any).keyType ?? undefined,
+                valueType: (p as any).valueType ?? undefined,
                 structType: p.structType ?? undefined,
                 isRequired: Boolean(p.isRequired),
                 defaultValue: p.defaultValue,
@@ -326,6 +337,9 @@ export function LocalNodePaletteWorkbench({
           id: p.id,
           label: p.label,
           primitiveType: p.primitiveType as any,
+          cardinality: (p.cardinality ?? "Single") as any,
+          keyType: (p as any).keyType ?? undefined,
+          valueType: (p as any).valueType ?? undefined,
           structType: p.structType ?? undefined,
           isRequired: Boolean(p.isRequired),
           defaultValue: p.defaultValue,
@@ -336,6 +350,9 @@ export function LocalNodePaletteWorkbench({
           id: p.id,
           label: p.label,
           primitiveType: p.primitiveType as any,
+          cardinality: (p.cardinality ?? "Single") as any,
+          keyType: (p as any).keyType ?? undefined,
+          valueType: (p as any).valueType ?? undefined,
           structType: p.structType ?? undefined,
           isRequired: Boolean(p.isRequired),
           defaultValue: p.defaultValue,
@@ -357,6 +374,7 @@ export function LocalNodePaletteWorkbench({
         inputsMap[p.id] = {
           label: p.label,
           primitiveType: p.primitiveType,
+          cardinality: p.cardinality ?? "Single",
           structType: p.structType ?? null,
           defaultValue: p.defaultValue ?? null,
           description: p.description ?? null,
@@ -368,6 +386,7 @@ export function LocalNodePaletteWorkbench({
         outputsMap[p.id] = {
           label: p.label,
           primitiveType: p.primitiveType,
+          cardinality: p.cardinality ?? "Single",
           structType: p.structType ?? null,
           defaultValue: p.defaultValue ?? null,
           description: p.description ?? null,
@@ -658,21 +677,31 @@ export function LocalNodePaletteWorkbench({
             <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-background">
               <WorkspaceHeader
                 node={selectedNode}
-                activeTab={activeTab}
+                activeTab={activeTab === "code" ? "pins" : activeTab}
                 onTabChange={setActiveTab}
+                hideCodeTab
+                onOpenFile={async () => {
+                  const fullPath = activeItems[safeSelectedIndex]?.fullPath;
+                  if (!fullPath) {
+                    toast.error("File path is unavailable for this script.");
+                    return;
+                  }
+                  try {
+                    const { open } = await import("@tauri-apps/plugin-shell");
+                    await open(fullPath);
+                  } catch (err: any) {
+                    toast.error("Could not open script file", {
+                      description: err?.message || fullPath,
+                    });
+                  }
+                }}
               />
 
-              <div className="flex-1 overflow-y-auto p-6">
-                {activeTab === "pins" && (
+              <div className="flex-1 overflow-y-auto p-4">
+                {(activeTab === "pins" || activeTab === "code") && (
                   <VisualPinMapperTab
                     node={selectedNode}
                     onUpdateNode={handleUpdateSelectedNode}
-                  />
-                )}
-                {activeTab === "code" && (
-                  <ScriptCodeViewerTab
-                    sourceCode={activeItems[safeSelectedIndex]?.sourceCode || ""}
-                    fileName={selectedNode.fileName}
                   />
                 )}
                 {activeTab === "impact" && (

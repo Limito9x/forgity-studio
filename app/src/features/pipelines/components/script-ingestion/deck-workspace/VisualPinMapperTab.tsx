@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { Tag, Type, Cpu, Info, FileText, Package } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Tag, Type, Cpu, Info, FileText, Package, ChevronDown, ChevronRight, SlidersHorizontal } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,9 +31,15 @@ export function VisualPinMapperTab({
     direction: "in" | "out";
     index: number;
   } | null>(null);
+  const [isMetadataOpen, setIsMetadataOpen] = useState(false);
+
+  useEffect(() => {
+    setSelectedPin(null);
+  }, [node.key]);
 
   const inputs = (node.inputs ?? []) as PinDefinition[];
   const outputs = (node.outputs ?? []) as PinDefinition[];
+  const dependencies = Array.isArray((node as any).dependencies) ? (node as any).dependencies : [];
 
   const inputDiffs = node.inputPinDiffs ?? [];
   const outputDiffs = node.outputPinDiffs ?? [];
@@ -101,102 +108,154 @@ export function VisualPinMapperTab({
   };
 
   return (
-    <div className="w-full p-6 space-y-6">
-      {/* Node Metadata Section */}
+    <div className="w-full space-y-4">
+      {/* Collapsible Node Metadata Bar */}
       <Card className="border border-border/80 shadow-xs bg-card">
-        <CardContent className="p-4 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Display Title */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold flex items-center gap-1.5">
-                <Type className="size-3.5 text-muted-foreground" />
-                Display Title (Canvas Label)
-              </Label>
-              <Input
-                placeholder="e.g. Generate UV Maps"
-                value={node.suggestedLabel || ""}
-                onChange={(e) => onUpdateNode({ suggestedLabel: e.target.value })}
-                className="h-9 text-xs"
-              />
-            </div>
-
-            {/* Node Identifier / Key */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold flex items-center gap-1.5">
-                <Tag className="size-3.5 text-primary" />
-                Node Identifier / Key <span className="text-destructive">*</span>
-              </Label>
-              <Input
-                placeholder="e.g. generate_uv_maps"
-                value={node.suggestedName || node.key || ""}
-                onChange={(e) => onUpdateNode({ suggestedName: e.target.value })}
-                className="h-9 text-xs font-mono"
-              />
-              <p className="text-[10px] text-muted-foreground">Unique identifier used for DAG resolution.</p>
-            </div>
-
-            {/* Runtime Executor */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold flex items-center gap-1.5">
-                <Cpu className="size-3.5 text-primary" />
-                Runtime Executor
-              </Label>
-              <Select
-                selectedKey={node.executor?.toLowerCase() || "blender"}
-                onSelectionChange={(key) =>
-                  onUpdateNode({ executor: String(key) })
-                }
-              >
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem id="blender">Blender Worker (bpy)</SelectItem>
-                  <SelectItem id="unreal">Unreal Engine Worker (unreal)</SelectItem>
-                  <SelectItem id="python">Native Python 3 Worker</SelectItem>
-                </SelectContent>
-              </Select>
-              <p className="text-[10px] text-muted-foreground">Target execution daemon on Runner.</p>
-            </div>
-          </div>
-
-          {/* Node Description - Full width with multi-line Textarea */}
-          <div className="space-y-1.5">
-            <Label className="text-xs font-semibold flex items-center gap-1.5">
-              <FileText className="size-3.5 text-primary" />
-              Documentation / Description
-            </Label>
-            <Textarea
-              placeholder="Detailed description or markdown documentation extracted from docstrings..."
-              value={node.description || ""}
-              onChange={(e) => onUpdateNode({ description: e.target.value })}
-              className="text-xs min-h-[68px] leading-relaxed resize-y font-sans"
-            />
-            <p className="text-[10px] text-muted-foreground">Cleaned docstring explaining inputs, outputs, and behavior.</p>
-          </div>
-
-          {/* Detected Dependencies (from AST Native Python Analyzer) */}
-          {Array.isArray((node as any).dependencies) && (node as any).dependencies.length > 0 && (
-            <div className="flex items-center gap-2 pt-2 border-t border-border/50 text-xs">
-              <span className="text-[11px] text-muted-foreground font-semibold flex items-center gap-1 shrink-0">
-                <Package className="size-3.5 text-primary" />
-                External Dependencies:
+        <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <SlidersHorizontal className="size-3.5 text-muted-foreground shrink-0" />
+            <span className="text-xs font-semibold text-foreground shrink-0">
+              Node Metadata
+            </span>
+            {node.description && (
+              <span className="text-xs text-muted-foreground truncate">
+                — {node.description}
               </span>
-              <div className="flex flex-wrap gap-1.5">
-                {(node as any).dependencies.map((dep: any, idx: number) => (
-                  <Badge key={idx} variant="outline" className="text-[10px] font-mono bg-primary/5 text-primary border-primary/20">
+            )}
+            {dependencies.length > 0 && (
+              <div className="flex items-center gap-1 shrink-0 ml-1">
+                <Package className="size-3 text-primary" />
+                {dependencies.slice(0, 3).map((dep: any, idx: number) => (
+                  <Badge
+                    key={idx}
+                    variant="outline"
+                    className="text-[10px] px-1.5 py-0 h-4 font-mono bg-primary/5 text-primary border-primary/20"
+                  >
                     {dep.packageName || dep.module}
                   </Badge>
                 ))}
+                {dependencies.length > 3 && (
+                  <span className="text-[10px] text-muted-foreground font-mono">
+                    +{dependencies.length - 3}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onPress={() => setIsMetadataOpen((prev) => !prev)}
+            className="h-7 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground shrink-0"
+          >
+            {isMetadataOpen ? (
+              <>
+                <ChevronDown className="size-3.5" />
+                Hide Metadata
+              </>
+            ) : (
+              <>
+                <ChevronRight className="size-3.5" />
+                Edit Metadata
+              </>
+            )}
+          </Button>
+        </div>
+
+        {isMetadataOpen && (
+          <CardContent className="px-3.5 pb-3.5 pt-2 border-t border-border/60 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* Display Title */}
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold flex items-center gap-1.5">
+                  <Type className="size-3 text-muted-foreground" />
+                  Display Title
+                </Label>
+                <Input
+                  placeholder="e.g. Generate UV Maps"
+                  value={node.suggestedLabel || ""}
+                  onChange={(e) => onUpdateNode({ suggestedLabel: e.target.value })}
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              {/* Node Identifier / Key */}
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold flex items-center gap-1.5">
+                  <Tag className="size-3 text-primary" />
+                  Node Key <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  placeholder="e.g. generate_uv_maps"
+                  value={node.suggestedName || node.key || ""}
+                  onChange={(e) => onUpdateNode({ suggestedName: e.target.value })}
+                  className="h-8 text-xs font-mono"
+                />
+              </div>
+
+              {/* Runtime Executor */}
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold flex items-center gap-1.5">
+                  <Cpu className="size-3 text-primary" />
+                  Runtime Executor
+                </Label>
+                <Select
+                  selectedKey={node.executor?.toLowerCase() || "blender"}
+                  onSelectionChange={(key) =>
+                    onUpdateNode({ executor: String(key) })
+                  }
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem id="blender">Blender Worker (bpy)</SelectItem>
+                    <SelectItem id="unreal">Unreal Engine Worker (unreal)</SelectItem>
+                    <SelectItem id="python">Native Python 3 Worker</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
-          )}
-        </CardContent>
+
+            {/* Node Description */}
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold flex items-center gap-1.5">
+                <FileText className="size-3 text-primary" />
+                Documentation / Description
+              </Label>
+              <Textarea
+                placeholder="Detailed description or markdown documentation extracted from docstrings..."
+                value={node.description || ""}
+                onChange={(e) => onUpdateNode({ description: e.target.value })}
+                className="text-xs min-h-[56px] leading-relaxed resize-y font-sans"
+              />
+            </div>
+
+            {/* External Dependencies full list */}
+            {dependencies.length > 0 && (
+              <div className="flex items-center gap-2 pt-1.5 border-t border-border/50 text-xs">
+                <span className="text-[11px] text-muted-foreground font-semibold flex items-center gap-1 shrink-0">
+                  <Package className="size-3.5 text-primary" />
+                  External Dependencies:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {dependencies.map((dep: any, idx: number) => (
+                    <Badge key={idx} variant="outline" className="text-[10px] font-mono bg-primary/5 text-primary border-primary/20">
+                      {dep.packageName || dep.module}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        )}
       </Card>
 
       {/* Diffs Summary Banner (if override and has changes) */}
       {hasDiffs && (
-        <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/5 space-y-2">
+        <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
             <Info className="size-3.5" />
             Detected Pin Specification Changes vs Existing Version
@@ -243,39 +302,28 @@ export function VisualPinMapperTab({
       )}
 
       {/* Two-pane Master-Detail Architecture (PinCardList + PinConfigInspector) */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Schema Pin Architecture
-          </h3>
-          <span className="text-xs text-muted-foreground">
-            Click on any pin below to open its property inspector panel
-          </span>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left Column: Compact Pin List */}
+        <div className="lg:col-span-6">
+          <PinCardList
+            inputs={inputs}
+            outputs={outputs}
+            selectedPin={selectedPin}
+            onSelectPin={setSelectedPin}
+            onAddInput={handleAddInput}
+            onDeleteInput={handleDeleteInput}
+            onAddOutput={handleAddOutput}
+            onDeleteOutput={handleDeleteOutput}
+          />
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Column: Pins Frames */}
-          <div className="lg:col-span-7 space-y-4">
-            <PinCardList
-              inputs={inputs}
-              outputs={outputs}
-              selectedPin={selectedPin}
-              onSelectPin={setSelectedPin}
-              onAddInput={handleAddInput}
-              onDeleteInput={handleDeleteInput}
-              onAddOutput={handleAddOutput}
-              onDeleteOutput={handleDeleteOutput}
-            />
-          </div>
-
-          {/* Right Column: Pin Inspector Panel */}
-          <div className="lg:col-span-5 sticky top-4">
-            <PinConfigInspector
-              selectedPin={selectedPin}
-              onUpdatePin={handleUpdateActivePin}
-              onClose={() => setSelectedPin(null)}
-            />
-          </div>
+        {/* Right Column: Pin Inspector Panel */}
+        <div className="lg:col-span-6 sticky top-2">
+          <PinConfigInspector
+            selectedPin={selectedPin}
+            onUpdatePin={handleUpdateActivePin}
+            onClose={() => setSelectedPin(null)}
+          />
         </div>
       </div>
     </div>

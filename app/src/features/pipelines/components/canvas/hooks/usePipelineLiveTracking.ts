@@ -251,7 +251,7 @@ export function usePipelineLiveTracking({
             break;
           }
           case "run_completed": {
-            if (activeExecutionIdRef.current && payload.run_id && payload.run_id !== activeExecutionIdRef.current) {
+            if (!activeExecutionIdRef.current || (payload.run_id && payload.run_id !== activeExecutionIdRef.current)) {
               break;
             }
             activeExecutionIdRef.current = null;

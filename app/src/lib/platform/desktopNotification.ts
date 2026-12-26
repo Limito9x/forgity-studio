@@ -18,7 +18,7 @@ export async function sendDesktopNotification(title: string, body: string): Prom
         granted = perm === "granted";
       }
       if (granted) {
-        sendNotification({ title, body });
+        sendNotification({ title, body, sound: "Default" });
       }
       return;
     } catch (err) {

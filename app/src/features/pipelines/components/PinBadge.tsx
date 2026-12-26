@@ -1,5 +1,9 @@
 import type { PinDefinition } from "@/features/pipelines/types/pipelineGraphTypes";
 import { Badge } from "@/components/ui/badge";
+import {
+  STATIC_PIN_CATALOGUE,
+  normalizePinType,
+} from "@/features/pipelines/hooks/usePinCatalogue";
 
 interface PinBadgeProps {
   pin: PinDefinition;
@@ -8,19 +12,11 @@ interface PinBadgeProps {
 }
 
 export function PinBadge({ pin, direction = "in", compact = false }: PinBadgeProps) {
-  const typeMap: Record<number, { name: string; color: string }> = {
-    0: { name: "string", color: "bg-blue-500/10 text-blue-500 border-blue-500/20" },
-    1: { name: "number", color: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20" },
-    2: { name: "bool", color: "bg-amber-500/10 text-amber-500 border-amber-500/20" },
-    3: { name: "path", color: "bg-purple-500/10 text-purple-500 border-purple-500/20" },
-    4: { name: "ref", color: "bg-cyan-500/10 text-cyan-500 border-cyan-500/20" },
-    5: { name: "asset", color: "bg-pink-500/10 text-pink-500 border-pink-500/20" },
-  };
-
-  const primitive = typeof pin.primitiveType === "number" ? pin.primitiveType : 0;
+  const normType = normalizePinType(pin.primitiveType);
   const isArray = (pin.cardinality as any) === 1 || (pin.cardinality as any) === "Array";
   const isMap = (pin.cardinality as any) === 2 || (pin.cardinality as any) === "Map";
-  const typeInfo = typeMap[primitive] || { name: "any", color: "bg-muted text-muted-foreground" };
+  const visual = STATIC_PIN_CATALOGUE[normType] ?? STATIC_PIN_CATALOGUE.String;
+  const typeInfo = { name: visual.label.toLowerCase(), color: visual.badgeStyle };
   const displayType = isMap ? `Map<${typeInfo.name}>` : `${typeInfo.name}${isArray ? "[]" : ""}`;
 
   if (compact) {

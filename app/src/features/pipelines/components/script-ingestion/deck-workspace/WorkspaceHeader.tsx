@@ -1,5 +1,6 @@
-import { FileCode, RotateCcw, CheckCircle2, AlertTriangle, Network, Code2, ShieldAlert } from "lucide-react";
+import { FileCode, RotateCcw, CheckCircle2, AlertTriangle, Network, Code2, ShieldAlert, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { AnalyzedCustomNodeDto } from "@/features/pipelines/types/pipelineGraphTypes";
 import { ExecutorIcon } from "@/features/runners/components/ExecutorIcon";
@@ -10,12 +11,16 @@ interface WorkspaceHeaderProps {
   node: AnalyzedCustomNodeDto;
   activeTab: IngestionActiveTab;
   onTabChange: (tab: IngestionActiveTab) => void;
+  hideCodeTab?: boolean;
+  onOpenFile?: () => void;
 }
 
 export function WorkspaceHeader({
   node,
   activeTab,
   onTabChange,
+  hideCodeTab = false,
+  onOpenFile,
 }: WorkspaceHeaderProps) {
   const getExecutorIcon = (executor: string) => {
     return <ExecutorIcon executor={executor} className="size-3.5" />;
@@ -40,11 +45,15 @@ export function WorkspaceHeader({
         </span>
       ),
     },
-    {
-      key: "code",
-      label: "Python Source Code",
-      icon: Code2,
-    },
+    ...(!hideCodeTab
+      ? [
+          {
+            key: "code" as const,
+            label: "Python Source Code",
+            icon: Code2,
+          },
+        ]
+      : []),
     {
       key: "impact",
       label: "Impact & Reconciliation",
@@ -112,6 +121,21 @@ export function WorkspaceHeader({
               <span>File: <strong className="text-foreground font-medium">{node.fileName}</strong></span>
               <span>•</span>
               <span>Key: <strong className="text-foreground font-medium">{node.key}</strong></span>
+              {onOpenFile && (
+                <>
+                  <span>•</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onPress={onOpenFile}
+                    className="h-5 px-1.5 text-[11px] font-sans gap-1 text-primary hover:text-primary hover:bg-primary/10"
+                  >
+                    <ExternalLink className="size-3" />
+                    Open File
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </div>

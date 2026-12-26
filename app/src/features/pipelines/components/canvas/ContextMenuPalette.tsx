@@ -97,7 +97,7 @@ export function ContextMenuPalette({
         if (executorParam && item.executor) {
           const itemExec = item.executor.toLowerCase();
           const targetExec = executorParam.toLowerCase();
-          if (itemExec !== targetExec && itemExec !== "pure") {
+          if (itemExec !== targetExec && itemExec !== "pure" && itemExec !== "python") {
             return false;
           }
         }

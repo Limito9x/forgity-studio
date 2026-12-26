@@ -38,7 +38,7 @@ export interface LocalStructField {
   name: string;
   label: string;
   type: LocalStructFieldType;
-  cardinality: "Single" | "Array";
+  cardinality: "Single" | "Array" | "Map";
   structType?: string;
   defaultValue?: any;
   description?: string;

@@ -14,7 +14,17 @@ interface DeckSidebarProps {
   showStatusFilters?: boolean;
 }
 
-type FilterType = "all" | "new" | "modified" | "breaking";
+type FilterType = "all" | "new" | "modified" | "unchanged" | "breaking";
+
+function resolveNodeStatus(
+  node: AnalyzedCustomNodeDto
+): "new" | "modified" | "unchanged" {
+  const localStatus = (
+    node as AnalyzedCustomNodeDto & { localStatus?: "new" | "modified" | "unchanged" }
+  ).localStatus;
+  if (localStatus) return localStatus;
+  return node.isOverride ? "modified" : "new";
+}
 
 export function DeckSidebar({
   nodes,
@@ -31,22 +41,27 @@ export function DeckSidebar({
   const stats = useMemo(() => {
     let newCount = 0;
     let modCount = 0;
+    let unchangedCount = 0;
     let breakingCount = 0;
     nodes.forEach((n) => {
-      if (n.isOverride) modCount++;
-      else newCount++;
+      const status = resolveNodeStatus(n);
+      if (status === "modified") modCount++;
+      else if (status === "new") newCount++;
+      else unchangedCount++;
       if ((n.impactReport?.affectedEdgeCount ?? 0) > 0) breakingCount++;
     });
-    return { newCount, modCount, breakingCount, total: nodes.length };
+    return { newCount, modCount, unchangedCount, breakingCount, total: nodes.length };
   }, [nodes]);
 
   const filteredNodesWithIndex = useMemo(() => {
     return nodes
       .map((node, originalIndex) => ({ node, originalIndex }))
       .filter(({ node }) => {
+        const status = resolveNodeStatus(node);
         // Filter by type
-        if (filterType === "new" && node.isOverride) return false;
-        if (filterType === "modified" && !node.isOverride) return false;
+        if (filterType === "new" && status !== "new") return false;
+        if (filterType === "modified" && status !== "modified") return false;
+        if (filterType === "unchanged" && status !== "unchanged") return false;
         if (filterType === "breaking" && (node.impactReport?.affectedEdgeCount ?? 0) === 0)
           return false;
 
@@ -164,6 +179,20 @@ export function DeckSidebar({
           >
             Mod ({stats.modCount})
           </Button>
+
+          {stats.unchangedCount > 0 && (
+            <Button
+              variant={filterType === "unchanged" ? "secondary" : "ghost"}
+              size="sm"
+              className={cn(
+                "h-6 text-[11px] px-2 text-muted-foreground",
+                filterType === "unchanged" && "font-semibold text-foreground"
+              )}
+              onPress={() => setFilterType("unchanged")}
+            >
+              Synced ({stats.unchangedCount})
+            </Button>
+          )}
 
           {stats.breakingCount > 0 && (
             <Button

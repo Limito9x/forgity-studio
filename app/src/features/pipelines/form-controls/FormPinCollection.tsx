@@ -83,7 +83,7 @@ function parseCellValue(raw: string, previousVal: unknown): unknown {
   return raw;
 }
 
-interface DualModeEditorBodyProps {
+export interface PinCollectionEditorProps {
   modeKind: CollectionModeKind;
   value: unknown;
   pinDefaultValue?: unknown;
@@ -92,14 +92,14 @@ interface DualModeEditorBodyProps {
   isDisabled?: boolean;
 }
 
-function DualModeEditorBody({
+export function PinCollectionEditor({
   modeKind,
   value,
   pinDefaultValue,
   onChange,
   placeholder,
   isDisabled,
-}: DualModeEditorBodyProps) {
+}: PinCollectionEditorProps) {
   const fallbackEmpty = modeKind === "map" ? {} : [];
   const effectiveValue = useMemo(() => {
     if (value !== undefined && value !== null) {
@@ -494,7 +494,7 @@ export function FormPinCollection<T extends FieldValues>({
     <BaseFormField
       {...rest}
       render={(field) => (
-        <DualModeEditorBody
+        <PinCollectionEditor
           modeKind={modeKind}
           value={field.value}
           pinDefaultValue={pinDefaultValue}
