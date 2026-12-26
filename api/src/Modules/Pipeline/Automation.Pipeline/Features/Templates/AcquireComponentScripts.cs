@@ -289,9 +289,11 @@ public class AcquireComponentScriptsEndpoint(PipelineDbContext db)
         );
 
         var resultScripts = new List<AcquiredScriptItemDto>();
+        var emittedHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var hash in requestedHashes)
         {
-            if (cachedSet.Contains(hash))
+            if (cachedSet.Contains(hash) || !emittedHashes.Add(hash))
             {
                 continue;
             }
@@ -305,6 +307,27 @@ public class AcquireComponentScriptsEndpoint(PipelineDbContext db)
                     scriptEntity.RequirementsJson
                 ));
             }
+        }
+
+        // Also include shared Python helpers and presets bundled with this template (no extra quota cost)
+        foreach (var (hash, scriptEntity) in validScriptsByHash)
+        {
+            var isSupportArtifact =
+                string.Equals(scriptEntity.Executor, "helper", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(scriptEntity.Executor, "preset", StringComparison.OrdinalIgnoreCase);
+
+            if (!isSupportArtifact || cachedSet.Contains(hash) || !emittedHashes.Add(hash))
+            {
+                continue;
+            }
+
+            resultScripts.Add(new AcquiredScriptItemDto(
+                scriptEntity.ScriptHash,
+                scriptEntity.Key,
+                scriptEntity.Executor,
+                scriptEntity.SourceCode,
+                scriptEntity.RequirementsJson
+            ));
         }
 
         await Send.OkAsync(new AcquireComponentScriptsResponse(

@@ -44,6 +44,7 @@ public class GetTemplateContainerByIdEndpoint(PipelineDbContext db)
     public override void Configure()
     {
         Get("containers/{id:guid}");
+        AllowAnonymous();
         Group<TemplatesGroup>();
         Description(b => b.WithSummary("Get Template Package Container details including relational members and manifest"));
     }
@@ -59,7 +60,8 @@ public class GetTemplateContainerByIdEndpoint(PipelineDbContext db)
                 .ThenInclude(m => m.PipelineVersion)
             .FirstOrDefaultAsync(p => p.Id == id, ct);
 
-        if (pkg is null)
+        var isAuthenticated = User.Identity?.IsAuthenticated == true;
+        if (pkg is null || (!isAuthenticated && (!pkg.IsPublic || pkg.ArchivedAt != null)))
         {
             await Send.NotFoundAsync(ct);
             return;

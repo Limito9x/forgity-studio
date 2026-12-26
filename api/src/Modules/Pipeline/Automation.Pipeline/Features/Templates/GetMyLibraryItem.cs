@@ -10,6 +10,7 @@ public class GetMyLibraryItemEndpoint(PipelineDbContext db)
     public override void Configure()
     {
         Get("my-library/{libraryItemId:guid}");
+        AllowAnonymous();
         Group<TemplatesGroup>();
         Description(b => b.WithSummary("Get a specific template item from user library"));
     }
@@ -17,6 +18,12 @@ public class GetMyLibraryItemEndpoint(PipelineDbContext db)
     public override async Task HandleAsync(CancellationToken ct)
     {
         var libraryItemId = Route<Guid>("libraryItemId");
+        var machineKey = Query<string>("machineKey", isRequired: false);
+        if (string.IsNullOrWhiteSpace(machineKey))
+        {
+            machineKey = HttpContext.Request.Headers["X-Machine-Key"].FirstOrDefault();
+        }
+        var isAuthenticated = User.Identity?.IsAuthenticated == true;
 
         var x = await db
             .TemplateLibraryItems.AsNoTracking()
@@ -27,7 +34,16 @@ public class GetMyLibraryItemEndpoint(PipelineDbContext db)
                     .ThenInclude(m => m.PipelineVersion)
             .FirstOrDefaultAsync(i => i.Id == libraryItemId, ct);
 
-        if (x is null)
+        if (
+            x is null
+            || (
+                !isAuthenticated
+                && (
+                    string.IsNullOrWhiteSpace(machineKey)
+                    || !string.Equals(x.MachineKey, machineKey.Trim(), StringComparison.OrdinalIgnoreCase)
+                )
+            )
+        )
         {
             await Send.NotFoundAsync(ct);
             return;

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { useLogin } from "../hooks/useLogin";
 import { useNavigate, useSearch, Link } from "@tanstack/react-router";
 import { getAuthState } from "@/stores/authStore";
+import { useAppModeStore } from "@/stores/appModeStore";
 import forgityLogo from "@/assets/forgity.svg";
 import { appConfig } from "@/config/appConfig";
 import { Form } from "@/components/form/Form";
@@ -108,6 +109,21 @@ export function LoginForm({
               <Field>
                 <Button type="submit" isDisabled={isPending} className="w-full">
                   {isPending ? "Signing in..." : "Sign In"}
+                </Button>
+              </Field>
+
+              <Field>
+                <Button
+                  type="button"
+                  variant="outline"
+                  isDisabled={isPending}
+                  className="w-full"
+                  onPress={() => {
+                    useAppModeStore.getState().setMode("local");
+                    navigate({ to: "/local" });
+                  }}
+                >
+                  Continue in Local Mode
                 </Button>
               </Field>
 

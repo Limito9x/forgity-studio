@@ -254,10 +254,15 @@ export function LocalWorkspaceOutliner({
     }
   };
 
+  const stripPipelineExtension = (fileName: string) =>
+    fileName
+      .replace(/\.(component|pipeline)\.(yaml|yml)$/i, "")
+      .replace(/\.(yaml|yml)$/i, "");
+
   const handleStartRename = (e: React.MouseEvent, draft: ScannedPipelineYamlItemRust) => {
     e.stopPropagation();
     setRenamingDraft(draft);
-    setRenameValue(draft.fileName.replace(/\.pipeline\.(yaml|yml)$/, ""));
+    setRenameValue(stripPipelineExtension(draft.fileName));
   };
 
   const handleRenameSubmit = async (e: React.FormEvent) => {
@@ -656,7 +661,7 @@ export function LocalWorkspaceOutliner({
                     >
                       <div className="flex items-center gap-2 min-w-0 flex-1">
                         <Boxes className="h-3.5 w-3.5 shrink-0 text-amber-500 group-hover:text-primary" />
-                        <span className="truncate text-[11px] font-mono" title={draft.fileName}>{draft.fileName}</span>
+                        <span className="truncate text-[11px] font-mono" title={draft.fileName}>{stripPipelineExtension(draft.fileName)}</span>
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
@@ -811,7 +816,7 @@ export function LocalWorkspaceOutliner({
                     >
                       <div className="flex items-center gap-2 min-w-0 flex-1">
                         <Workflow className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
-                        <span className="truncate text-[11px] font-mono" title={draft.fileName}>{draft.fileName}</span>
+                        <span className="truncate text-[11px] font-mono" title={draft.fileName}>{stripPipelineExtension(draft.fileName)}</span>
                       </div>
 
                       <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity bg-muted/95 backdrop-blur-xs rounded px-0.5 shadow-xs">

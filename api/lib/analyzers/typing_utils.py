@@ -1,5 +1,5 @@
 import ast
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def normalize_type_and_cardinality(annotation_node: Optional[ast.AST]) -> Tuple[str, str, Optional[List[str]]]:
@@ -104,31 +104,79 @@ def extract_literal_options(node: ast.AST) -> Optional[List[str]]:
     return None
 
 
-def extract_default_value(default_node: Optional[ast.AST]) -> Any:
-    """Safely extracts static default values without eval()."""
-    if default_node is None:
+_UNRESOLVABLE = object()
+
+
+def _extract_literal_recursive(
+    node: Optional[ast.AST],
+    module_constants: Optional[Dict[str, Any]] = None,
+) -> Any:
+    """Recursively extracts JSON-safe static Python literals without eval()."""
+    if node is None:
         return None
-    if isinstance(default_node, ast.Constant):
-        return default_node.value
-    if isinstance(default_node, ast.List):
-        return [_extract_constant_val(elt) for elt in default_node.elts if _extract_constant_val(elt) is not None]
-    if isinstance(default_node, ast.Dict):
-        res = {}
-        for k, v in zip(default_node.keys, default_node.values):
-            if k is not None:
-                kval = _extract_constant_val(k)
-                vval = _extract_constant_val(v)
-                if kval is not None:
-                    res[str(kval)] = vval
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (str, int, float, bool)) or node.value is None:
+            return node.value
+        return _UNRESOLVABLE
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        inner = _extract_literal_recursive(node.operand, module_constants)
+        if isinstance(inner, (int, float)) and not isinstance(inner, bool):
+            return -inner if isinstance(node.op, ast.USub) else +inner
+        return _UNRESOLVABLE
+    if isinstance(node, (ast.List, ast.Tuple)):
+        items = []
+        for elt in node.elts:
+            val = _extract_literal_recursive(elt, module_constants)
+            if val is _UNRESOLVABLE:
+                return _UNRESOLVABLE
+            items.append(val)
+        return items
+    if isinstance(node, ast.Dict):
+        res: Dict[str, Any] = {}
+        for k, v in zip(node.keys, node.values):
+            if k is None:
+                return _UNRESOLVABLE
+            kval = _extract_literal_recursive(k, module_constants)
+            vval = _extract_literal_recursive(v, module_constants)
+            if kval is _UNRESOLVABLE or vval is _UNRESOLVABLE or kval is None:
+                return _UNRESOLVABLE
+            res[str(kval)] = vval
         return res
-    if isinstance(default_node, ast.Name):
-        if default_node.id == "None":
+    if isinstance(node, ast.Name):
+        if node.id == "None":
             return None
-        if default_node.id == "True":
+        if node.id == "True":
             return True
-        if default_node.id == "False":
+        if node.id == "False":
             return False
-    return None
+        if module_constants and node.id in module_constants:
+            return module_constants[node.id]
+        return _UNRESOLVABLE
+    return _UNRESOLVABLE
+
+
+def extract_default_value(
+    default_node: Optional[ast.AST],
+    module_constants: Optional[Dict[str, Any]] = None,
+) -> Any:
+    """Safely extracts static default values (including nested dict/list & module constants) without eval()."""
+    val = _extract_literal_recursive(default_node, module_constants)
+    return None if val is _UNRESOLVABLE else val
+
+
+def extract_module_constants(tree: ast.AST) -> Dict[str, Any]:
+    """Collects top-level static literal assignments (e.g. DEFAULT_MAP = {...}) for default resolution."""
+    constants: Dict[str, Any] = {}
+    for node in getattr(tree, "body", []):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            val = _extract_literal_recursive(node.value, constants)
+            if val is not _UNRESOLVABLE:
+                constants[node.targets[0].id] = val
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            val = _extract_literal_recursive(node.value, constants)
+            if val is not _UNRESOLVABLE:
+                constants[node.target.id] = val
+    return constants
 
 
 def _extract_constant_val(node: ast.AST) -> Any:

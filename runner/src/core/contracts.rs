@@ -28,6 +28,8 @@ pub struct StepExecution {
     #[serde(default)]
     pub script_path: String,
     #[serde(default)]
+    pub script_key: Option<String>,
+    #[serde(default)]
     pub inline_source: Option<String>,
     pub script_url: Option<String>,
     pub script_hash: Option<String>,
@@ -69,6 +71,12 @@ pub struct StageTaskMessage {
     pub environment_config: HashMap<String, serde_json::Value>,
     #[serde(default)]
     pub site_packages_path: Option<String>,
+    #[serde(default)]
+    pub helper_modules: HashMap<String, String>,
+    #[serde(default)]
+    pub preset_files: HashMap<String, String>,
+    #[serde(default)]
+    pub virtual_scripts_root: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

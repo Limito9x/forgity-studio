@@ -288,6 +288,40 @@ def main(
         self.assertEqual(parsed["inputs"][0]["defaultValue"], "admin")
         self.assertEqual(parsed["outputs"][0]["name"], "status")
 
+    def test_nested_dict_list_and_module_constant_defaults(self):
+        code = '''
+import os
+from typing import Any, Dict, List
+
+DEFAULT_SLOT_LAYER_MAP = {
+    "bra": {"slot": "Top", "layer": "Underwear", "priority": -1},
+    "dress": {"slot": ["Top", "Bottom"], "layer": "Base", "cloth": True},
+}
+
+def main(
+    slot_layer_map: Dict[str, Any] = DEFAULT_SLOT_LAYER_MAP,
+    inline_nested: Dict[str, Any] = {"tags": ["a", "b"], "offset": -5.5},
+    dynamic_path: str = os.getcwd(),
+):
+    return {"ok": True}
+'''
+        result = self.analyzer.analyze(code, "classify_test.py")
+        inputs_by_name = {inp["name"]: inp for inp in result["inputs"]}
+
+        self.assertEqual(
+            inputs_by_name["slot_layer_map"]["defaultValue"],
+            {
+                "bra": {"slot": "Top", "layer": "Underwear", "priority": -1},
+                "dress": {"slot": ["Top", "Bottom"], "layer": "Base", "cloth": True},
+            },
+        )
+        self.assertEqual(
+            inputs_by_name["inline_nested"]["defaultValue"],
+            {"tags": ["a", "b"], "offset": -5.5},
+        )
+        # Dynamic function calls must NOT be evaluated
+        self.assertIsNone(inputs_by_name["dynamic_path"]["defaultValue"])
+
 
 if __name__ == "__main__":
     unittest.main()

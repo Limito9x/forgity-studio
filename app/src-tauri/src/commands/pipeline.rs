@@ -24,10 +24,10 @@ pub fn save_local_pipeline_draft(file_path: String, content: String) -> Result<(
 
 #[tauri::command]
 pub fn rename_local_pipeline_draft(
-    old_file_path: String,
+    file_path: String,
     new_name: String,
 ) -> Result<ScannedPipelineYamlItem, String> {
-    forgity_core::pipeline::rename_local_pipeline_draft(old_file_path, new_name)
+    forgity_core::pipeline::rename_local_pipeline_draft(file_path, new_name)
 }
 
 #[tauri::command]

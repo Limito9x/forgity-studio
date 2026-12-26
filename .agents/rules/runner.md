@@ -1,6 +1,11 @@
-# Runner & Pipeline Scripts Rules (`runner/` & `pipeline-scripts/`)
+# Runner & Forgity Workspace Pipeline Scripts Rules
 
-Quy tắc áp dụng bắt buộc khi xây dựng, mở rộng hoặc sửa đổi mã nguồn trong thư mục Native Rust Runner (`runner/`) và Kho Scripts Nghiệp Vụ (`pipeline-scripts/`).
+Quy tắc áp dụng bắt buộc khi xây dựng, mở rộng hoặc sửa đổi:
+- **Hạ tầng Native Rust Runner (`runner/`)** trong repo hạ tầng `d:\FullStack\Automation\runner\`.
+- **Thư mục làm việc Forgity Workspace tách biệt** tại **`D:\Games\Forgity Workspace\Local Daz To Unreal\`** (chứa `pipeline-scripts/`, `pipelines/`, `contracts.yaml`, `.forgity/`).
+
+> [!IMPORTANT]
+> Thư mục làm việc (`pipeline-scripts/`, `pipelines/`, `contracts.yaml`) đã được **tách biệt hoàn toàn khỏi repo hạ tầng tool pipeline** (`d:\FullStack\Automation\`). Tuyệt đối **KHÔNG** tạo mới `pipeline-scripts/` bên trong `d:\FullStack\Automation\`. Mọi script nghiệp vụ DCC/Python mới hoặc chỉnh sửa đều đặt tại `D:\Games\Forgity Workspace\Local Daz To Unreal\pipeline-scripts\`.
 
 ---
 
@@ -20,14 +25,15 @@ Hệ thống đã **khai tử hoàn toàn Python Worker Daemon** cũ và chuyể
    - Hoạt động đa hình tự thích ứng theo engine (Blender 4.x, Unreal Engine 5.x, Python thuần).
    - Tự động nạp context `PipelineHooks`, map tham số hàm `main()` / `execute()`, chuyển đổi kebab-case / snake_case, và giải quyết pin `$file`, `$ref`, `$data`.
 
-3. **Kho Script Nghiệp Vụ (Pipeline Scripts Library)** tại `pipeline-scripts/`:
+3. **Kho Script Nghiệp Vụ (Pipeline Scripts Library — Tách Biệt Khỏi Repo Hạ Tầng)** tại **`D:\Games\Forgity Workspace\Local Daz To Unreal\pipeline-scripts\`**:
    - Được tổ chức **hoàn toàn phẳng** theo Executor:
-     - `pipeline-scripts/blender/`: Toàn bộ script chạy trong Blender (bake, export FBX, inspect separated/unified mesh, apply UV, merge materials...).
-     - `pipeline-scripts/unreal/`: Script import skeletal mesh, register appearance datatable, setup materials, inspect...
-     - `pipeline-scripts/daz/`: `daz_inspector.py`.
-     - `pipeline-scripts/ai/`: Script phân tích vai trò `classify_mesh_types.py`, `classify_material_manifest.py`.
-     - `pipeline-scripts/presets/`: Các preset cấu hình chuyển giao FBX / DAZ.
-   - Thư mục này đóng vai trò là thư viện công cụ mã nguồn để đóng gói thành Node Tool hoặc nạp lên Pipeline Canvas, độc lập hoàn toàn với daemon Runner.
+     - `pipeline-scripts/blender/`: Toàn bộ script chạy trong Blender (Diffeomorphic import, bake, export FBX, hair conversion, inspect scene, merge materials, prepare wardrobe...).
+     - `pipeline-scripts/unreal/`: Script import skeletal mesh/character/wardrobe, inspect game contracts, setup starter template...
+     - `pipeline-scripts/ai/`: Script phân tích vai trò `classify_mesh_types.py`, `classify_character_manifest.py`.
+     - `pipeline-scripts/presets/`: Các preset cấu hình chuyển giao FBX / DAZ (`daz.easy_import_daz`, `export_scene.fbx`).
+     - `pipeline-scripts/tests/`: Bộ unit/integration test cho pipeline scripts.
+   - Cùng cấp tại `D:\Games\Forgity Workspace\Local Daz To Unreal\` là `pipelines/` (`master/`, `components/`), `contracts.yaml`, và `.forgity/` (`workspace.db`, `workspace.json`).
+   - Toàn bộ thư mục làm việc này độc lập hoàn toàn với repo hạ tầng `d:\FullStack\Automation\` và Runner binary.
 
 ---
 
@@ -63,7 +69,7 @@ Hệ thống đã **khai tử hoàn toàn Python Worker Daemon** cũ và chuyể
 
 ---
 
-## 5. Quy Chuẩn Kho Scripts Nghiệp Vụ (`pipeline-scripts/`): Dumb Executor & Palette SSOT
+## 5. Quy Chuẩn Kho Scripts Nghiệp Vụ (`D:\Games\Forgity Workspace\Local Daz To Unreal\pipeline-scripts\`): Dumb Executor & Palette SSOT
 
 1. **Tuyệt Đối Tuân Thủ Mental Model "Palette SSOT vs Dumb Executor":**
    - Script thực thi (ví dụ: `import_character_wardrobe.py`, `bake_mesh.py`, `export_fbx.py`) là **thợ cơ học thuần túy (Dumb Executor)**.
@@ -75,7 +81,7 @@ Hệ thống đã **khai tử hoàn toàn Python Worker Daemon** cũ và chuyể
    - **CẤM Tự Bới Cây Thư Mục (Zero Filesystem Hunting):** Không tự viết vòng lặp `os.walk` hay leo ngược cây thư mục tìm file `.uproject` / `.ini`. Mọi đường dẫn phải do Runner hoặc Contract cung cấp tường minh.
    - **CẤM Bù Đắp Sai Sót Ở Hạ Nguồn (Zero Downstream Patching):** Nếu thiếu dữ liệu (ví dụ không tìm thấy Skeleton hay Schema), PHẢI báo lỗi rõ ràng hoặc dừng lại (Fail-Fast), KHÔNG ĐƯỢC tự bịa danh sách folder candidate để mò mẫm. Lỗi thiếu dữ liệu phải được giải quyết ở khâu Inspect/Manifest thượng nguồn.
    - **Độc Lập Về Trách Nhiệm (Single Responsibility):** Script import chỉ import; không kiêm nhiệm việc phân tích file `.ini`, không kiêm nhiệm việc tự sinh schema.
-   - **TỰ CHỨA 100% — CẤM Import Chéo File Trong `pipeline-scripts/` (Zero Cross-Script Imports):** Khi chạy từ Cloud Template (`inline_source` trong RAM), `stage_runner_guest.py` thực thi từng script độc lập mà không có file `.py` anh em bên cạnh. Tuyệt đối **KHÔNG** dùng `importlib.util.spec_from_file_location`, `importlib.import_module`, hoặc `import` một script khác trong `pipeline-scripts/` (kể cả cùng thư mục). Mọi helper cần thiết phải nằm gọn trong chính file script đó (1 file = 1 node tự chạy).
+   - **Quy Chuẩn Import Helper & Presets Cho Cloud Templates (BL-064):** Cho phép dùng câu lệnh tĩnh `import <helper>` hoặc `from <helper> import ...` (cùng thư mục hoặc trong `pipeline-scripts/`) và đọc tệp cấu hình tương đối từ `../presets/<file>` — `template_manifest.rs` sẽ quét đệ quy để đóng gói kèm, và `stage_runner_guest.py` nạp helper in-memory qua `ForgityInMemoryFinder` (`sys.meta_path`) kết hợp preset sandbox tạm. Tuyệt đối **KHÔNG** dùng dynamic path import (`importlib.util.spec_from_file_location`, `importlib.import_module` bằng biến runtime) vì scanner tĩnh không thể phân giải.
 
 3. **Quy Chuẩn Thiết Kế Pin & Bắt Buộc Giải Trình Tính Tất Yếu (Pin Justification & Hygiene Rule):**
    - **Bắt buộc giải trình trong docstring:** Mọi Input Pin và Output Pin của hàm `main()` PHẢI được ghi chú rõ ràng: Kiểu dữ liệu, Mục đích và Tính tất yếu (tại sao bắt buộc phải có pin này mà không thể suy ra từ convention).
@@ -91,11 +97,7 @@ Hệ thống đã **khai tử hoàn toàn Python Worker Daemon** cũ và chuyể
    - **An toàn cho tác vụ nặng (No Blind Scene Fallback):**
      - Các script nặng/biến đổi scene như `bake_mesh.py` tuyệt đối không fallback sang "tự lấy toàn bộ mesh đang visible trong scene" khi thiếu hoặc sai `target_object` — phải raise lỗi rõ ràng.
 
-4. **Nghiệm Thu Bắt Buộc Qua Script Harness (Mandatory Harness Verification Gate):**
-   - Trước khi báo cáo hoàn tất việc tạo mới hoặc sửa đổi bất kỳ script nào trong `pipeline-scripts/`, Agent **BẮT BUỘC** phải chạy lệnh kiểm duyệt tự động:
-     ```bash
-     python pipeline-scripts/tests/script_harness.py check <path_to_script>
-     ```
-   - Script chỉ được coi là đạt chuẩn khi vượt qua toàn bộ các cổng: Pin Hygiene, Redline Anti-Heuristics, và Dry-Run Verification.
+4. **Nghiệm Thu Bắt Buộc Qua Bộ Test / Script Harness:**
+   - Trước khi báo cáo hoàn tất việc tạo mới hoặc sửa đổi bất kỳ script nào trong `D:\Games\Forgity Workspace\Local Daz To Unreal\pipeline-scripts\`, Agent **BẮT BUỘC** phải chạy kiểm tra tương ứng (pytest / script harness nếu có tại `D:\Games\Forgity Workspace\Local Daz To Unreal\pipeline-scripts\tests\`) và xác minh dry-run thực tế với engine đích (Blender / Unreal / Python).
 
 

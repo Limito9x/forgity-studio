@@ -122,3 +122,29 @@ Nhiều phụ kiện từ DAZ (như gọng kính kim loại, tròng kính màu, 
    - Loại bỏ toàn bộ đường dẫn tuyệt đối cá nhân trong cấu hình mẫu để người dùng chọn thư mục làm việc của riêng họ là chạy được ngay.
 3. **Ổn định tiến trình Headless trên Windows:**
    - Khi Runner quản lý tiến trình con `UnrealEditor-Cmd.exe` bằng Windows Job Object, tiến trình con cần được phép tách nhóm (`Breakaway`) hợp lệ cho các dịch vụ nền của UE5 (như ZenServer) để tránh hộp thoại cảnh báo khi đóng phiên headless.
+
+
+---
+
+## 6. Chaos Cloth Dataflow (UE 5.8), Dữ Liệu dForce `.duf` & Kiến Trúc Import 2 Bước
+
+### Phân loại thực dụng (Tối ưu FPS)
+
+- **Đồ ôm sát (`Tight / Bodycon`, áo phông, quần short):** Chạy **100% Bone Skinning thuần (`SetLeaderPoseComponent`)**, `0.00 ms` CPU, không chạy Chaos Cloth để tránh phồng bụng hoặc kẹt capsule khi parkour.
+- **Đồ xòe/bay (`Loose / Flowy`, váy xòe, áo choàng):** Chạy **UE 5.8 Chaos Cloth Asset (`CA_*`)** dùng chung khuôn **Dataflow (`DF_*`)** với 3 biến đầu vào (`SimMesh`, `RenderMesh`, `CharacterPhysicsAsset`):
+  1. **Blender (`export_sim_cloth_fbx.py`):** Tạo bản `<mesh>_sim.fbx` nhẹ (~1,800–2,500 đỉnh), bake bản đồ `MaxDistance` vào Linear Vertex Color `ForgityClothData`.
+  2. **UE 5.8 (`ForgityVertexColorToWeightMap`):** Node C++ đọc kênh R từ `SimMesh` chép vào Weight Map `MaxDistance`, không cần tô cọ thủ công.
+  3. **Collision (`AutoFitClothPhysicsAsset`):** Tự động fit `Tapered Capsule` từ đỉnh da Body + tách đôi `pelvis`/`spine3` (có kẹp bề dày trước–sau để không phồng bụng).
+
+### Dữ liệu dForce bị rơi rớt qua Diffeomorphic & cách đọc từ `.duf`
+
+- `import_daz/dforce.py` của Diffeomorphic chỉ giữ lại `dForce Influence` và `dForce Pin`, bỏ qua toàn bộ `Simulation Settings`.
+- Trong file `.duf` gốc (`modifier_library → DZ__SPS_* → channels`), mỗi vùng vải (`Belt`, `Straps`, `Top`, `Skirt`) đều lưu đầy đủ: `Density` (GSM, vd `180` = `0.18 kg/m²`), `Dynamics Strength`, `Friction`, `Contraction-Expansion Ratio` (`<= 0.92` cho vùng ôm neo da), `Stretch/Shear/Bend Stiffness`, `Damping`, `Velocity Smoothing`.
+- Không thể bê nguyên 1:1 `dForce Influence` sang `MaxDistance` (vì DAZ va chạm bằng toàn bộ tam giác da nên hay tô `1.0` cả ngực và giảm weight ở mép gấu); UE5 cần khóa vùng neo thân trên/sát da = `0.0` và tăng dần đều ra mép gấu.
+
+### Tách luồng Unreal Ingestion (`import_character` → `import_wardrobe`)
+
+- `_ue_import_common.py`: hạ tầng dùng chung (FBX batch import, Texture UDIM/VT/SRGB/`Preserve Area`, Material Instance, PDA schema).
+- `import_character.py`: import Body, tạo Skeleton gốc, tự chạy `AutoFitClothPhysicsAsset`, tạo `PDA_CharacterProfile`.
+- `import_wardrobe.py`: nhận `skeleton_path` + `physics_asset_path` từ bước Character, import Wardrobe/Hair/Accessory + `BodyMask` + `PDA_WardrobeItem`.
+- `bundle_inline.py`: gộp `_ue_import_common.py` thành 1 file độc lập khi xuất bản Cloud Template.

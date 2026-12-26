@@ -7,13 +7,21 @@
 > [!IMPORTANT]
 > **Kiến trúc Hiện Hành (ADR-011 — Solo-First Desktop):** Kiến trúc **Studio Cloud Multi-Tenant**, **RabbitMQ**, và **gRPC Runner Daemon** đã được **ĐÓNG (Sunset)**. Toàn bộ thực thi chạy local qua Tauri + Sidecar `forgity-runner run-bundle`, và máy trạm tự định danh qua `POST /api/runners/check-in` (Device-First Quota). Không đề xuất hoặc code lại luồng Studio/RabbitMQ/gRPC trừ khi User yêu cầu mở lại.
 
-Dự án gồm 3 phần độc lập nhưng liên kết chặt chẽ và chia sẻ hợp đồng gRPC:
+Dự án được tách biệt rõ ràng thành **2 không gian độc lập**:
 
+### A. Repo Hạ Tầng Tool Pipeline (`d:\FullStack\Automation\`)
 - **`packages/proto/`**: Nguồn chân lý duy nhất (Single Source of Truth) cho các hợp đồng gRPC Protobuf (`agent.proto`, `execution_state.proto`).
-- **`api/` (Backend Core)**: .NET 10 Modular Monolith, Vertical Slice Architecture (VSA), FastEndpoints, Wolverine, EF Core, PostgreSQL, RabbitMQ, gRPC.
+- **`api/` (Backend Core)**: .NET 10 Modular Monolith, Vertical Slice Architecture (VSA), FastEndpoints, Wolverine, EF Core, PostgreSQL.
 - **`app/` (Frontend & Desktop)**: Tauri v2 + React 19, Vite, Tailwind CSS, Shadcn (React Aria Components), TanStack Router/Query, Orval API Client.
-- **`runner/` (Native Rust Runner Daemon)**: Rust Host Daemon độc lập (`forgity-runner`), Windows Job Object containment, Named Pipe IPC, zero-RAM S3 streaming, CLI cleaner.
-- **`pipeline-scripts/` (Kho Scripts Nghiệp Vụ DCC & Python)**: Toàn bộ script tools phẳng theo Executor (`blender/`, `unreal/`, `daz/`, `ai/`, `presets/`), độc lập với Runner binary.
+- **`runner/` (Native Rust Runner Sidecar/Daemon)**: Rust Host (`forgity-runner`), Windows Job Object containment, Named Pipe IPC, zero-RAM S3 streaming, CLI cleaner.
+- **`crates/` & `tools/`**: Các Rust crates dùng chung và công cụ hỗ trợ hạ tầng/đóng gói.
+
+### B. Thư Mục Làm Việc Forgity Workspace (Tách Biệt Khỏi Hạ Tầng)
+- **Đường dẫn làm việc hiện hành:** `D:\Games\Forgity Workspace\Local Daz To Unreal\`
+  - **`pipeline-scripts/`**: Kho scripts nghiệp vụ DCC & Python phẳng theo Executor (`blender/`, `unreal/`, `ai/`, `presets/`, `tests/`), độc lập hoàn toàn với repo hạ tầng và Runner binary.
+  - **`pipelines/`**: Các định nghĩa pipeline (`master/`, `components/`).
+  - **`contracts.yaml` & `.forgity/`**: Hợp đồng tài sản và metadata workspace cục bộ (`workspace.db`, `workspace.json`).
+- **Lưu ý bắt buộc:** Không tạo hoặc đặt `pipeline-scripts/` nghiệp vụ vào trong repo hạ tầng `d:\FullStack\Automation\`. Mọi thao tác trên scripts nghiệp vụ, pipeline YAML, và contracts đều thực hiện tại thư mục làm việc `D:\Games\Forgity Workspace\Local Daz To Unreal\`.
 
 ---
 
@@ -39,13 +47,13 @@ Trước khi bắt đầu bất kỳ tác vụ nào, hãy đọc và tuân thủ
    👉 Đọc [rules/backend.md](file:///d:/FullStack/Automation/.agents/rules/backend.md)
    - _VSA, FastEndpoints, Wolverine Handlers, Dùng CLI scaffold, Mapster, Public modifiers, Transaction attributes._
 
-3. **Khi thao tác với Frontend (`web/`)**:
+3. **Khi thao tác với Frontend (`app/`)**:
    👉 Đọc [rules/frontend.md](file:///d:/FullStack/Automation/.agents/rules/frontend.md)
    - _Sử dụng `pnpm`, Không sửa `src/gen`, React Aria Shadcn stack, Custom hooks bọc API, Temporal API, `pnpm tsc`._
 
-4. **Khi thao tác với Runner (`runner/`) & Scripts (`pipeline-scripts/`)**:
+4. **Khi thao tác với Runner (`runner/`) & Forgity Workspace Scripts (`D:\Games\Forgity Workspace\Local Daz To Unreal\pipeline-scripts\`)**:
    👉 Đọc [rules/runner.md](file:///d:/FullStack/Automation/.agents/rules/runner.md)
-   - _Native Rust Daemon, Windows Job Object containment, Named Pipe IPC, Single guest runner, Phẳng hóa scripts, Dọn rác CLI._
+   - _Native Rust Runner, Windows Job Object containment, Named Pipe IPC, Single guest runner, Phẳng hóa scripts tại thư mục làm việc tách biệt, Dọn rác CLI._
 
 ---
 

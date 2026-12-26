@@ -1,5 +1,6 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use serde::Serialize;
+use crate::workspace_db::WorkspaceDb;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -264,6 +265,171 @@ pub fn save_local_pipeline_draft(file_path: String, content: String) -> Result<(
     Ok(())
 }
 
+fn split_pipeline_stem_and_ext(file_name: &str) -> (&str, &str) {
+    for ext in [".component.yaml", ".component.yml", ".pipeline.yaml", ".pipeline.yml"] {
+        if let Some(stem) = file_name.strip_suffix(ext) {
+            return (stem, ext);
+        }
+    }
+    (file_name, ".pipeline.yaml")
+}
+
+fn strip_pipeline_yaml_suffix(raw: &str) -> String {
+    let trimmed = raw.trim();
+    for suffix in [
+        ".component.yaml",
+        ".component.yml",
+        ".pipeline.yaml",
+        ".pipeline.yml",
+        ".yaml",
+        ".yml",
+    ] {
+        if trimmed.len() > suffix.len()
+            && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        {
+            return trimmed[..trimmed.len() - suffix.len()].trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn find_workspace_root(start: &Path) -> Option<PathBuf> {
+    for anc in start.ancestors() {
+        if anc.join(".forgity").is_dir() {
+            return Some(anc.to_path_buf());
+        }
+    }
+    None
+}
+
+fn update_snapshot_name_json(raw_json: &str, new_name: &str) -> String {
+    if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(raw_json) {
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("name".to_string(), serde_json::Value::String(new_name.to_string()));
+            if let Ok(serialized) = serde_json::to_string_pretty(&val) {
+                return serialized;
+            }
+        }
+    }
+    raw_json.to_string()
+}
+
+fn propagate_component_rename_to_masters(
+    root: &Path,
+    old_slug: &str,
+    new_slug: &str,
+    new_label: &str,
+) {
+    let old_tool = format!("local:component:{}", old_slug);
+    let new_tool = format!("local:component:{}", new_slug);
+    let pipelines_dir = root.join("pipelines");
+    let mut candidate_dirs = vec![pipelines_dir.join("master"), pipelines_dir];
+
+    let db = WorkspaceDb::open(root).ok();
+
+    for dir in candidate_dirs.drain(..) {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let lower = fname.to_ascii_lowercase();
+            if !lower.ends_with(".pipeline.yaml") && !lower.ends_with(".pipeline.yml") {
+                continue;
+            }
+            let Ok(content) = std::fs::read_to_string(&p) else {
+                continue;
+            };
+            if !content.contains(&old_tool) {
+                continue;
+            }
+
+            // Update YAML document nodes matching old_tool
+            if let Ok(mut doc) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
+                let mut changed = false;
+                if let Some(nodes) = doc.get_mut("nodes").and_then(|n| n.as_sequence_mut()) {
+                    for node in nodes {
+                        let is_match = node
+                            .get("tool")
+                            .and_then(|t| t.as_str())
+                            .map(|t| t.eq_ignore_ascii_case(&old_tool))
+                            .unwrap_or(false);
+                        if is_match {
+                            if let Some(map) = node.as_mapping_mut() {
+                                map.insert(
+                                    serde_yaml::Value::String("tool".to_string()),
+                                    serde_yaml::Value::String(new_tool.clone()),
+                                );
+                                map.insert(
+                                    serde_yaml::Value::String("label".to_string()),
+                                    serde_yaml::Value::String(new_label.to_string()),
+                                );
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    if let Ok(new_yaml) = serde_yaml::to_string(&doc) {
+                        let _ = std::fs::write(&p, new_yaml);
+                    }
+                }
+            }
+
+            // Also update master pipeline snapshot (file + workspace.db) if present
+            let (master_slug, _) = split_pipeline_stem_and_ext(fname);
+            let update_master_snap = |raw: &str| -> Option<String> {
+                let mut val = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+                let mut changed = false;
+                if let Some(nodes) = val.get_mut("nodes").and_then(|n| n.as_array_mut()) {
+                    for node in nodes {
+                        let is_match = node
+                            .get("refId")
+                            .and_then(|r| r.as_str())
+                            .map(|r| r.eq_ignore_ascii_case(&old_tool))
+                            .unwrap_or(false);
+                        if is_match {
+                            if let Some(obj) = node.as_object_mut() {
+                                obj.insert("refId".to_string(), serde_json::Value::String(new_tool.clone()));
+                                obj.insert("label".to_string(), serde_json::Value::String(new_label.to_string()));
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    serde_json::to_string_pretty(&val).ok()
+                } else {
+                    None
+                }
+            };
+
+            let snap_file = root
+                .join(".forgity")
+                .join("snapshots")
+                .join(format!("{}.snap.json", master_slug));
+            if let Ok(raw) = std::fs::read_to_string(&snap_file) {
+                if let Some(updated) = update_master_snap(&raw) {
+                    let _ = std::fs::write(&snap_file, &updated);
+                }
+            }
+            if let Some(ref db_conn) = db {
+                if let Ok(Some(raw)) = db_conn.load_pipeline_snapshot(&master_slug) {
+                    if let Some(updated) = update_master_snap(&raw) {
+                        let _ = db_conn.save_pipeline_snapshot(&master_slug, &updated);
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn rename_local_pipeline_draft(
     file_path: String,
     new_name: String,
@@ -274,21 +440,27 @@ pub fn rename_local_pipeline_draft(
     }
 
     let parent = old_p.parent().unwrap_or_else(|| Path::new("."));
-    let old_slug = old_p
+    let raw_name = old_p
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("pipeline")
-        .trim_end_matches(".pipeline.yaml")
-        .trim_end_matches(".pipeline.yml");
+        .unwrap_or("pipeline.pipeline.yaml");
+    let (old_slug, ext) = split_pipeline_stem_and_ext(raw_name);
 
-    let slug: String = new_name
+    let clean_display_name = strip_pipeline_yaml_suffix(&new_name);
+    let effective_display_name = if clean_display_name.is_empty() {
+        old_slug.to_string()
+    } else {
+        clean_display_name
+    };
+
+    let slug: String = effective_display_name
         .to_ascii_lowercase()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     let clean_slug = slug.trim_matches('_');
     let file_slug = if clean_slug.is_empty() { "pipeline" } else { clean_slug };
-    let new_file_name = format!("{}.pipeline.yaml", file_slug);
+    let new_file_name = format!("{}{}", file_slug, ext);
     let new_p = parent.join(&new_file_name);
 
     let content = std::fs::read_to_string(old_p)
@@ -298,38 +470,76 @@ pub fn rename_local_pipeline_draft(
         let mut lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
         for line in &mut lines {
             if line.trim_start().starts_with("name:") {
-                *line = format!("name: \"{}\"", new_name);
+                *line = format!("name: \"{}\"", effective_display_name);
                 break;
             }
         }
         lines.join("\n") + "\n"
     } else {
-        format!("name: \"{}\"\n{}", new_name, content)
+        format!("name: \"{}\"\n{}", effective_display_name, content)
     };
 
     if new_p != old_p {
         std::fs::remove_file(old_p).map_err(|e| format!("Failed to remove old file: {}", e))?;
-        // Rename snapshot file if it exists
-        if let Some(root) = parent.parent() {
-            let old_snap = root.join(".forgity").join("snapshots").join(format!("{}.snap.json", old_slug));
-            let new_snap = root.join(".forgity").join("snapshots").join(format!("{}.snap.json", file_slug));
-            if old_snap.is_file() {
-                let _ = std::fs::rename(old_snap, new_snap);
-            }
-        }
     }
     std::fs::write(&new_p, &updated_content)
         .map_err(|e| format!("Failed to write renamed pipeline: {}", e))?;
-
-    let last_modified_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
 
     let is_component = new_file_name.ends_with(".component.yaml")
         || new_file_name.ends_with(".component.yml")
         || updated_content.contains("kind: \"component\"")
         || updated_content.contains("kind: component");
+
+    // Update snapshot (file + workspace.db) and propagate component renames to master pipelines
+    if let Some(root) = find_workspace_root(parent) {
+        let snaps_dir = root.join(".forgity").join("snapshots");
+        let old_snap = snaps_dir.join(format!("{}.snap.json", old_slug));
+        let new_snap = snaps_dir.join(format!("{}.snap.json", file_slug));
+        if old_snap.is_file() {
+            if let Ok(raw) = std::fs::read_to_string(&old_snap) {
+                let updated_snap = update_snapshot_name_json(&raw, &effective_display_name);
+                let _ = std::fs::write(&new_snap, &updated_snap);
+            }
+            if new_snap != old_snap {
+                let _ = std::fs::remove_file(&old_snap);
+            }
+        }
+
+        if let Ok(db) = WorkspaceDb::open(&root) {
+            if let Ok(Some(raw)) = db.load_pipeline_snapshot(&old_slug) {
+                let updated_snap = update_snapshot_name_json(&raw, &effective_display_name);
+                let rel_path = new_p
+                    .strip_prefix(&root)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| new_file_name.clone());
+                let kind_str = if is_component { "component" } else { "master" };
+                let _ = db.save_pipeline_entry_with_snapshot(
+                    file_slug,
+                    &new_file_name,
+                    &rel_path,
+                    kind_str,
+                    &updated_snap,
+                );
+                if file_slug != old_slug {
+                    let _ = db.delete_pipeline(&old_slug);
+                }
+            }
+        }
+
+        if is_component {
+            propagate_component_rename_to_masters(
+                &root,
+                &old_slug,
+                file_slug,
+                &effective_display_name,
+            );
+        }
+    }
+
+    let last_modified_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
 
     Ok(ScannedPipelineYamlItem {
         file_name: new_file_name,
@@ -349,14 +559,13 @@ pub fn duplicate_local_pipeline_draft(file_path: String) -> Result<ScannedPipeli
     }
 
     let parent = p.parent().unwrap_or_else(|| Path::new("."));
-    let file_stem = p
+    let raw_name = p
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("pipeline")
-        .trim_end_matches(".pipeline.yaml")
-        .trim_end_matches(".pipeline.yml");
+        .unwrap_or("pipeline.pipeline.yaml");
+    let (file_stem, ext) = split_pipeline_stem_and_ext(raw_name);
 
-    let dup_file_name = format!("{}_copy.pipeline.yaml", file_stem);
+    let dup_file_name = format!("{}_copy{}", file_stem, ext);
     let dup_p = parent.join(&dup_file_name);
 
     let content = std::fs::read_to_string(p)

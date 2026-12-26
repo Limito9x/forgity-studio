@@ -4,7 +4,10 @@ import { getAuthState } from '@/stores/authStore'
 
 export const Route = createFileRoute('/_protected/_layout')({
   beforeLoad: ({ location }) => {
-    if (!getAuthState().accessToken) {
+    const isDeviceFirst =
+      location.pathname.startsWith('/workspaces') ||
+      location.pathname.startsWith('/templates')
+    if (!getAuthState().accessToken && !isDeviceFirst) {
       throw redirect({
         to: '/auth/login',
         search: () => ({ redirect: location.href }),

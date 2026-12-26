@@ -12,6 +12,7 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Clock,
   History,
   Copy,
@@ -39,6 +40,14 @@ interface LocalExecutionRunRow {
   completedAtMs?: number | null;
   durationMs?: number | null;
   errorMessage?: string | null;
+  warningsJson?: string | null;
+}
+
+interface LocalExecutionWarningItem {
+  nodeId: string;
+  code: string;
+  message: string;
+  timestampMs: number;
 }
 
 interface LocalExecutionNodeRow {
@@ -100,8 +109,9 @@ interface LiveExecutionDrawerProps {
   executionId: string | null;
   onSelectExecution?: (id: string) => void;
   onClose: () => void;
-  defaultTab?: "history" | "inspect" | "logs";
-  localLogs?: Array<{ runId: string; line: string }>;
+  defaultTab?: "history" | "inspect" | "warnings" | "logs";
+  localLogs?: Array<{ runId: string; line: string; stream?: string; nodeId?: string | null }>;
+  localWarnings?: LocalExecutionWarningItem[];
   localRunStatus?: "idle" | "running" | "succeeded" | "failed";
   localRunError?: string | null;
   liveNodeStatuses?: Record<string, "idle" | "waiting" | "running" | "succeeded" | "failed">;
@@ -118,6 +128,7 @@ export function LiveExecutionDrawer({
   onClose,
   defaultTab = "inspect",
   localLogs = [],
+  localWarnings = [],
   localRunStatus = "idle",
   localRunError = null,
   liveNodeStatuses = {},
@@ -125,7 +136,7 @@ export function LiveExecutionDrawer({
   liveNodeErrors = {},
   nodes = [],
 }: LiveExecutionDrawerProps) {
-  const [activeTab, setActiveTab] = useState<"history" | "inspect" | "logs">(defaultTab);
+  const [activeTab, setActiveTab] = useState<"history" | "inspect" | "warnings" | "logs">(defaultTab);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
@@ -323,10 +334,52 @@ export function LiveExecutionDrawer({
     }
   };
 
-  const tabs: { key: "history" | "inspect" | "logs"; label: string; icon: typeof Terminal }[] = isLocalMode
+  const persistedWarnings = useMemo<LocalExecutionWarningItem[]>(() => {
+    const raw = selectedLocalDetail?.run?.warningsJson;
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }, [selectedLocalDetail?.run?.warningsJson]);
+
+  const effectiveWarnings = useMemo<LocalExecutionWarningItem[]>(() => {
+    if (localWarnings.length > 0 || localRunStatus === "running") {
+      return localWarnings;
+    }
+    return persistedWarnings;
+  }, [localWarnings, localRunStatus, persistedWarnings]);
+
+  const persistedNodeById = useMemo(() => {
+    const map = new Map<string, LocalExecutionNodeRow>();
+    for (const row of selectedLocalDetail?.nodes || []) {
+      map.set(row.nodeId, row);
+      if (row.nodeId.includes("::")) {
+        const bare = row.nodeId.split("::").pop();
+        if (bare && !map.has(bare)) map.set(bare, row);
+      }
+    }
+    return map;
+  }, [selectedLocalDetail?.nodes]);
+
+  const tabs: {
+    key: "history" | "inspect" | "warnings" | "logs";
+    label: string;
+    icon: typeof Terminal;
+    badgeCount?: number;
+  }[] = isLocalMode
     ? [
-        { key: "logs", label: "Runner Logs", icon: FileText },
+        { key: "history", label: "History", icon: History },
         { key: "inspect", label: "Node Status", icon: Terminal },
+        {
+          key: "warnings",
+          label: "Warnings",
+          icon: AlertTriangle,
+          badgeCount: effectiveWarnings.length,
+        },
+        { key: "logs", label: "Runner Logs", icon: FileText },
       ]
     : [
         { key: "inspect", label: "Inspect", icon: Terminal },
@@ -394,7 +447,7 @@ export function LiveExecutionDrawer({
         <div className="flex items-center gap-3">
           {/* Navigation Tabs */}
           <div className="flex items-center bg-background/80 rounded-lg p-0.5 border border-border/60">
-            {tabs.map(({ key, label, icon: Icon }) => (
+            {tabs.map(({ key, label, icon: Icon, badgeCount }) => (
               <button
                 key={key}
                 onClick={() => setActiveTab(key)}
@@ -407,6 +460,18 @@ export function LiveExecutionDrawer({
               >
                 <Icon className="h-3.5 w-3.5" />
                 <span>{label}</span>
+                {key === "warnings" && badgeCount != null && badgeCount > 0 && (
+                  <span
+                    className={cn(
+                      "ml-1 px-1.5 py-0.2 text-[9px] rounded-full font-mono",
+                      activeTab === key
+                        ? "bg-amber-400/30 text-primary-foreground"
+                        : "bg-amber-500/20 text-amber-500"
+                    )}
+                  >
+                    {badgeCount}
+                  </span>
+                )}
                 {key === "history" && executions && executions.length > 0 && (
                   <span className="ml-1 px-1.5 py-0.2 text-[9px] rounded-full bg-primary/20 text-foreground font-mono">
                     {executions.length}
@@ -857,8 +922,8 @@ export function LiveExecutionDrawer({
                   {localLogs.length === 0 ? (
                     <p className="text-[11px] text-muted-foreground font-mono">
                       {localRunStatus === "running"
-                        ? "Waiting for runner stderr/stdout logs..."
-                        : "No stderr logs emitted for this run."}
+                        ? "Waiting for runner stdout/stderr logs..."
+                        : "No runner logs emitted for this run."}
                     </p>
                   ) : (
                     <pre className="font-mono text-[11px] text-foreground/90 whitespace-pre-wrap max-h-[260px] overflow-y-auto leading-relaxed">
@@ -972,6 +1037,53 @@ export function LiveExecutionDrawer({
           </div>
         )}
 
+        {/* ===== TAB: WARNINGS ===== */}
+        {activeTab === "warnings" && (
+          <div className="space-y-2">
+            {effectiveWarnings.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-muted-foreground space-y-1">
+                <CheckCircle2 className="h-7 w-7 text-emerald-500/60" />
+                <p className="text-xs font-medium text-foreground/80">No warnings reported</p>
+                <span className="text-[11px]">
+                  Structured warnings emitted via ::forgity-warning:: will appear here.
+                </span>
+              </div>
+            ) : (
+              effectiveWarnings.map((w, idx) => {
+                const matchedNode = nodes.find((n) => n.id === w.nodeId);
+                const nodeLabel = (matchedNode?.data as any)?.label || w.nodeId || "Pipeline";
+                return (
+                  <div
+                    key={`${w.timestampMs}_${idx}`}
+                    className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-mono border-amber-500/40 text-amber-600 dark:text-amber-400 px-1.5 py-0"
+                        >
+                          {w.code || "WARNING"}
+                        </Badge>
+                        <span className="font-medium text-foreground truncate">{nodeLabel}</span>
+                      </div>
+                      {w.timestampMs > 0 && (
+                        <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                          {new Date(w.timestampMs).toLocaleTimeString()}
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-mono text-[11px] text-foreground/90 whitespace-pre-wrap leading-relaxed">
+                      {w.message}
+                    </p>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
         {/* ===== TAB: INSPECT ===== */}
         {activeTab === "inspect" && (
           <div className="space-y-3">
@@ -984,20 +1096,40 @@ export function LiveExecutionDrawer({
                   </div>
                 ) : (
                   nodes.map((n) => {
-                    const st = liveNodeStatuses[n.id] || "idle";
-                    const label = (n.data as any)?.label || n.id;
-                    const err = liveNodeErrors[n.id];
-                    const out = liveNodeOutputs[n.id];
+                    const liveSt = liveNodeStatuses[n.id];
+                    const dbRow = persistedNodeById.get(n.id);
+                    const effectiveStatusRaw =
+                      liveSt && liveSt !== "idle"
+                        ? liveSt
+                        : dbRow?.status || (localRunStatus === "succeeded" ? "succeeded" : "idle");
+                    const normStatus = effectiveStatusRaw.toLowerCase();
+                    const label = (n.data as any)?.label || dbRow?.label || n.id;
+                    const err = liveNodeErrors[n.id] ?? dbRow?.errorMessage;
+                    let out: unknown = liveNodeOutputs[n.id];
+                    if (out === undefined && dbRow?.outputsJson) {
+                      try {
+                        out = JSON.parse(dbRow.outputsJson);
+                      } catch {
+                        out = dbRow.outputsJson;
+                      }
+                    }
                     return (
                       <div key={n.id} className="rounded-lg border border-border/60 bg-card/60 p-2.5 text-xs space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium truncate">{label}</span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-medium truncate">{label}</span>
+                            {dbRow?.durationMs != null && (
+                              <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                                {formatDurationMs(dbRow.durationMs)}
+                              </span>
+                            )}
+                          </div>
                           {getStatusBadge(
-                            st === "running"
+                            normStatus === "running"
                               ? "Running"
-                              : st === "succeeded"
+                              : normStatus === "succeeded"
                                 ? "Succeeded"
-                                : st === "failed"
+                                : normStatus === "failed"
                                   ? "Failed"
                                   : "Pending"
                           )}
@@ -1005,9 +1137,9 @@ export function LiveExecutionDrawer({
                         {err && (
                           <p className="text-[11px] font-mono text-destructive whitespace-pre-wrap">{err}</p>
                         )}
-                        {out && (
+                        {out !== undefined && out !== null && (
                           <pre className="text-[10px] font-mono text-foreground/80 whitespace-pre-wrap max-h-[100px] overflow-auto bg-muted/30 p-2 rounded">
-                            {JSON.stringify(out, null, 2)}
+                            {typeof out === "string" ? out : JSON.stringify(out, null, 2)}
                           </pre>
                         )}
                       </div>

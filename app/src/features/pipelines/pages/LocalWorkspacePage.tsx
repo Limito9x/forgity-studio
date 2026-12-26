@@ -354,10 +354,13 @@ export function LocalWorkspacePage({ projectId, explicitRootPath }: LocalWorkspa
                 (c) => String(c.key).toLowerCase() === refIdLower
               );
 
+              const isComponentRef = refIdLower.startsWith("local:component:");
               return {
                 id: n.id,
                 refId: (n.data?.refId as string) || n.id,
-                label: (n.data?.label as string) || matchedContract?.label || n.id,
+                label: isComponentRef
+                  ? matchedContract?.label || (n.data?.label as string) || n.id
+                  : (n.data?.label as string) || matchedContract?.label || n.id,
                 kind,
                 category:
                   isStart || isReturn
@@ -469,11 +472,17 @@ export function LocalWorkspacePage({ projectId, explicitRootPath }: LocalWorkspa
             const matchedScript = Object.values(draftNodes).find(
               (d) => d.key === n.data?.refId || `local:${d.key}` === n.data?.refId
             );
+            const matchedContract = (nodeContractItems || []).find(
+              (c) => String(c.key).toLowerCase() === refIdLower
+            );
+            const isComponentRef = refIdLower.startsWith("local:component:");
 
             return {
               id: n.id,
               refId: (n.data?.refId as string) || n.id,
-              label: (n.data?.label as string) || n.id,
+              label: isComponentRef
+                ? matchedContract?.label || (n.data?.label as string) || n.id
+                : (n.data?.label as string) || matchedContract?.label || n.id,
               kind,
               category: isStart || isReturn ? "Flow Control" : matchedScript?.executor || (n.data?.category as string) || "Tool",
               executor: isStart || isReturn ? "server" : matchedScript?.executor || (n.data?.executor as string) || "python",

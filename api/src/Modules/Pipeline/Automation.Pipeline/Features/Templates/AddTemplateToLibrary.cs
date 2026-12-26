@@ -15,6 +15,7 @@ public class AddTemplateToLibraryEndpoint(PipelineDbContext db)
     public override void Configure()
     {
         Post("{templatePackageId:guid}/add-to-library");
+        AllowAnonymous();
         Group<TemplatesGroup>();
         Description(b => b.WithSummary("Add a template package to personal workstation library"));
     }
@@ -24,9 +25,17 @@ public class AddTemplateToLibraryEndpoint(PipelineDbContext db)
         var templatePackageId = Route<Guid>("templatePackageId");
         var ownerUserId = CloudTemplateClaimHelper.GetOwnerUserId(User);
         var ownerEmail = CloudTemplateClaimHelper.GetOwnerEmail(User);
-        var machineKey = string.IsNullOrWhiteSpace(req.MachineKey)
-            ? "local-workstation"
-            : req.MachineKey.Trim();
+        var headerMachineKey = HttpContext.Request.Headers["X-Machine-Key"].FirstOrDefault();
+        var bodyMachineKey = req.MachineKey?.Trim();
+        var machineKey =
+            !string.IsNullOrWhiteSpace(bodyMachineKey)
+            && !string.Equals(bodyMachineKey, "local-workstation", StringComparison.OrdinalIgnoreCase)
+                ? bodyMachineKey
+                : !string.IsNullOrWhiteSpace(headerMachineKey)
+                    ? headerMachineKey.Trim()
+                    : !string.IsNullOrWhiteSpace(bodyMachineKey)
+                        ? bodyMachineKey
+                        : "local-workstation";
 
         var pkg = await db
             .TemplatePackages.AsNoTracking()

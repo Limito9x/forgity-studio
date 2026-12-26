@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::dag::DagPipelineDocument;
-use super::traits::{ResolvedConstantSpec, ResolvedScript, ResourceResolver};
+use super::traits::{ResolvedConstantSpec, ResolvedScript, ResourceResolver, StageSupportFiles};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +118,9 @@ pub struct CloudTemplateResourceResolver {
     api_url: String,
     lease: CloudLeaseConfig,
     ram_cache_by_hash: Arc<DashMap<String, String>>,
+    ram_helpers: Arc<DashMap<String, String>>,
+    ram_presets: Arc<DashMap<String, String>>,
+    ram_support_hashes: Arc<DashMap<String, ()>>,
     http: reqwest::Client,
 }
 
@@ -128,6 +131,9 @@ impl CloudTemplateResourceResolver {
             api_url: api_url.trim_end_matches('/').to_string(),
             lease,
             ram_cache_by_hash: Arc::new(DashMap::new()),
+            ram_helpers: Arc::new(DashMap::new()),
+            ram_presets: Arc::new(DashMap::new()),
+            ram_support_hashes: Arc::new(DashMap::new()),
             http: reqwest::Client::new(),
         }
     }
@@ -163,6 +169,23 @@ impl ResourceResolver for CloudTemplateResourceResolver {
         self.inner.resolve_constant_spec(constant_ref)
     }
 
+    fn resolve_support_files(&self) -> StageSupportFiles {
+        let helper_modules = self
+            .ram_helpers
+            .iter()
+            .map(|e| (e.key().clone(), e.value().clone()))
+            .collect();
+        let preset_files = self
+            .ram_presets
+            .iter()
+            .map(|e| (e.key().clone(), e.value().clone()))
+            .collect();
+        StageSupportFiles {
+            helper_modules,
+            preset_files,
+        }
+    }
+
     async fn preflight_component(&self, doc: &DagPipelineDocument, unit_count: usize) -> Result<()> {
         let mut template_hashes = std::collections::HashSet::new();
 
@@ -195,15 +218,15 @@ impl ResourceResolver for CloudTemplateResourceResolver {
             return Ok(());
         }
 
-        // Identify which hashes are already in RAM
+        // Identify which hashes are already in RAM (entry scripts + support helpers/presets)
         let mut already_cached = Vec::new();
-        let mut needed_hashes = Vec::new();
         for h in &template_hashes {
             if self.ram_cache_by_hash.contains_key(h) {
                 already_cached.push(h.clone());
-            } else {
-                needed_hashes.push(h.clone());
             }
+        }
+        for entry in self.ram_support_hashes.iter() {
+            already_cached.push(entry.key().clone());
         }
 
         let url = format!("{}/api/templates/acquire-component-scripts", self.api_url);
@@ -241,6 +264,18 @@ impl ResourceResolver for CloudTemplateResourceResolver {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_lowercase();
+                let returned_key = item
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .replace('\\', "/");
+                let returned_executor = item
+                    .get("executor")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
                 let source_code = item
                     .get("sourceCode")
                     .and_then(|v| v.as_str())
@@ -259,7 +294,29 @@ impl ResourceResolver for CloudTemplateResourceResolver {
                     );
                 }
 
-                self.ram_cache_by_hash.insert(returned_hash, source_code.to_string());
+                if returned_executor == "helper" {
+                    if !returned_key.is_empty() {
+                        self.ram_helpers.insert(returned_key, source_code.to_string());
+                    }
+                    self.ram_support_hashes.insert(returned_hash, ());
+                } else if returned_executor == "preset" {
+                    if !returned_key.is_empty() {
+                        self.ram_presets.insert(returned_key, source_code.to_string());
+                    }
+                    self.ram_support_hashes.insert(returned_hash, ());
+                } else {
+                    self.ram_cache_by_hash
+                        .insert(returned_hash, source_code.to_string());
+                    // Also expose entry scripts to in-memory sibling imports (e.g. prepare_wardrobe -> export_assets)
+                    if !returned_key.is_empty() {
+                        let py_key = if returned_key.ends_with(".py") {
+                            returned_key
+                        } else {
+                            format!("{}.py", returned_key)
+                        };
+                        self.ram_helpers.insert(py_key, source_code.to_string());
+                    }
+                }
             }
         }
 

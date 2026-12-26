@@ -305,6 +305,30 @@ fn send_worker_command(
                 if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
                     if parsed.get("type").and_then(|t| t.as_str()) == Some("dcc_sessions") {
                         let _ = app_out.emit("local-pipeline://dcc-sessions", parsed);
+                    } else if parsed.get("type").and_then(|t| t.as_str()) == Some("run_log") {
+                        let rid = parsed
+                            .get("run_id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("worker");
+                        let line_text = parsed
+                            .get("line")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let stream = parsed
+                            .get("stream")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("stdout");
+                        if !line_text.trim().is_empty() {
+                            let _ = app_out.emit(
+                                "local-pipeline://log",
+                                serde_json::json!({
+                                    "runId": rid,
+                                    "line": line_text,
+                                    "stream": stream,
+                                    "nodeId": parsed.get("node_id"),
+                                }),
+                            );
+                        }
                     } else {
                         if parsed.get("type").and_then(|t| t.as_str()) == Some("run_completed") {
                             if let Ok(mut cur) = current_run_out.lock() {
@@ -373,6 +397,14 @@ fn send_worker_command(
                                                     let outs = parsed.get("outputs").map(|v| truncate_json_payload(v, 8192));
                                                     let _ = db.complete_execution_node(tracked_run_id, &full_nid, ok, now_ms, dur, err, outs.as_deref());
                                                 }
+                                            }
+                                            Some("node_warning") => {
+                                                let nid = parsed.get("node_id").and_then(|v| v.as_str()).unwrap_or("");
+                                                let full_nid = scoped_nid(nid);
+                                                let code = parsed.get("code").and_then(|v| v.as_str()).unwrap_or("WARNING");
+                                                let msg = parsed.get("message").and_then(|v| v.as_str()).unwrap_or("");
+                                                let ts = parsed.get("timestamp_ms").and_then(|v| v.as_i64()).unwrap_or(now_ms);
+                                                let _ = db.append_execution_warning(tracked_run_id, &full_nid, code, msg, ts);
                                             }
                                             Some("run_completed") if is_root_run => {
                                                 let ok = parsed.get("succeeded").and_then(|v| v.as_bool()).unwrap_or(false);

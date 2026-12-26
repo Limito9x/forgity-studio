@@ -1,6 +1,7 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { createMutationHook } from "@/lib/query-utils";
 import * as StudiosApi from "@/gen/endpoints/studios/studios";
+import { useAuthStore } from "@/stores/authStore";
 
 // Re-export types from @/gen/model
 export type {
@@ -11,10 +12,11 @@ export type {
 } from "@/gen/model";
 
 export const useStudios = (options?: { enabled?: boolean }) => {
+  const accessToken = useAuthStore((s) => s.accessToken);
   return StudiosApi.useGetStudios({
     query: {
       placeholderData: keepPreviousData,
-      enabled: options?.enabled ?? true,
+      enabled: Boolean(accessToken) && (options?.enabled ?? true),
     },
   });
 };

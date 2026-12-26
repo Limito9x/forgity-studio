@@ -151,9 +151,10 @@ impl WorkspaceDb {
         )
         .map_err(|e| format!("Failed to initialize workspace.db schema: {}", e))?;
 
-        // Auto-migrate schema: ensure local_pipelines has snapshot_json and local_execution_nodes has inputs_json
+        // Auto-migrate schema: ensure local_pipelines has snapshot_json, local_execution_nodes has inputs_json, and local_execution_runs has warnings_json
         let _ = conn.execute("ALTER TABLE local_pipelines ADD COLUMN snapshot_json TEXT", []);
         let _ = conn.execute("ALTER TABLE local_execution_nodes ADD COLUMN inputs_json TEXT", []);
+        let _ = conn.execute("ALTER TABLE local_execution_runs ADD COLUMN warnings_json TEXT", []);
 
         Ok(Self { conn })
     }
@@ -413,23 +414,33 @@ impl WorkspaceDb {
             .cloned()
             .ok_or_else(|| "Invalid palette JSON: expected object or array".to_string())?;
 
-        // Load existing (key -> content_hash) to skip unchanged rows
-        let mut existing_hashes = std::collections::HashMap::<String, String>::new();
+        // Load existing (key -> (content_hash, fullPath)) to skip only truly unchanged rows
+        let mut existing_meta = std::collections::HashMap::<String, (String, String)>::new();
         {
             let mut stmt = self
                 .conn
-                .prepare("SELECT key, content_hash FROM local_scripts")
+                .prepare("SELECT key, content_hash, raw_json FROM local_scripts")
                 .map_err(|e| format!("Failed to query existing script hashes: {}", e))?;
             let rows = stmt
-                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
                 .map_err(|e| format!("Failed to read existing script hashes: {}", e))?;
             for row in rows.flatten() {
-                existing_hashes.insert(row.0, row.1);
+                let existing_path = serde_json::from_str::<serde_json::Value>(&row.2)
+                    .ok()
+                    .and_then(|v| v.get("fullPath").and_then(|p| p.as_str()).map(|s| s.to_string()))
+                    .unwrap_or_default();
+                existing_meta.insert(row.0, (row.1, existing_path));
             }
         }
 
         // Delete keys that no longer exist
-        for old_key in existing_hashes.keys() {
+        for old_key in existing_meta.keys() {
             if !parsed.contains_key(old_key) {
                 self.conn
                     .execute("DELETE FROM local_scripts WHERE key = ?1", params![old_key])
@@ -444,9 +455,17 @@ impl WorkspaceDb {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| sha256_hex(&raw_str));
+            let new_full_path = val
+                .get("fullPath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
 
-            // Skip unchanged script
-            if existing_hashes.get(&key).map(|h| h == &content_hash).unwrap_or(false) {
+            // Skip only when both content hash and physical path are unchanged
+            if existing_meta
+                .get(&key)
+                .map(|(h, p)| h == &content_hash && p == new_full_path)
+                .unwrap_or(false)
+            {
                 continue;
             }
 
@@ -1027,6 +1046,7 @@ pub struct LocalExecutionRunRow {
     pub duration_ms: Option<i64>,
     pub error_message: Option<String>,
     pub outputs_json: Option<String>,
+    pub warnings_json: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1091,6 +1111,47 @@ impl WorkspaceDb {
                 params![run_id, status, completed_at_ms, duration_ms, error_message, outputs_json],
             )
             .map_err(|e| format!("Failed to update local_execution_runs: {}", e))?;
+        Ok(())
+    }
+
+    pub fn append_execution_warning(
+        &self,
+        run_id: &str,
+        node_id: &str,
+        code: &str,
+        message: &str,
+        timestamp_ms: i64,
+    ) -> Result<(), String> {
+        let existing_raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT warnings_json FROM local_execution_runs WHERE run_id = ?1",
+                params![run_id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+
+        let mut list: Vec<serde_json::Value> = existing_raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+
+        if list.len() < 200 {
+            list.push(serde_json::json!({
+                "nodeId": node_id,
+                "code": code,
+                "message": message,
+                "timestampMs": timestamp_ms,
+            }));
+            let serialized = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string());
+            self.conn
+                .execute(
+                    "UPDATE local_execution_runs SET warnings_json = ?2 WHERE run_id = ?1",
+                    params![run_id, serialized],
+                )
+                .map_err(|e| format!("Failed to update warnings_json: {}", e))?;
+        }
         Ok(())
     }
 
@@ -1178,7 +1239,7 @@ impl WorkspaceDb {
             let mut stmt = self
                 .conn
                 .prepare(
-                    "SELECT run_id, pipeline_id, pipeline_kind, status, started_at_ms, completed_at_ms, duration_ms, error_message, outputs_json
+                    "SELECT run_id, pipeline_id, pipeline_kind, status, started_at_ms, completed_at_ms, duration_ms, error_message, outputs_json, warnings_json
                      FROM local_execution_runs
                      WHERE LOWER(REPLACE(REPLACE(pipeline_id, '-', '_'), ' ', '_')) = LOWER(REPLACE(REPLACE(?1, '-', '_'), ' ', '_'))
                      ORDER BY started_at_ms DESC
@@ -1197,6 +1258,7 @@ impl WorkspaceDb {
                         duration_ms: r.get(6)?,
                         error_message: r.get(7)?,
                         outputs_json: r.get(8)?,
+                        warnings_json: r.get(9)?,
                     })
                 })
                 .map_err(|e| format!("Failed to query list_execution_runs: {}", e))?;
@@ -1207,7 +1269,7 @@ impl WorkspaceDb {
             let mut stmt = self
                 .conn
                 .prepare(
-                    "SELECT run_id, pipeline_id, pipeline_kind, status, started_at_ms, completed_at_ms, duration_ms, error_message, outputs_json
+                    "SELECT run_id, pipeline_id, pipeline_kind, status, started_at_ms, completed_at_ms, duration_ms, error_message, outputs_json, warnings_json
                      FROM local_execution_runs
                      ORDER BY started_at_ms DESC
                      LIMIT ?1",
@@ -1225,6 +1287,7 @@ impl WorkspaceDb {
                         duration_ms: r.get(6)?,
                         error_message: r.get(7)?,
                         outputs_json: r.get(8)?,
+                        warnings_json: r.get(9)?,
                     })
                 })
                 .map_err(|e| format!("Failed to query list_execution_runs: {}", e))?;
@@ -1239,7 +1302,7 @@ impl WorkspaceDb {
         let run_opt = self
             .conn
             .query_row(
-                "SELECT run_id, pipeline_id, pipeline_kind, status, started_at_ms, completed_at_ms, duration_ms, error_message, outputs_json
+                "SELECT run_id, pipeline_id, pipeline_kind, status, started_at_ms, completed_at_ms, duration_ms, error_message, outputs_json, warnings_json
                  FROM local_execution_runs WHERE run_id = ?1",
                 params![run_id],
                 |r| {
@@ -1253,6 +1316,7 @@ impl WorkspaceDb {
                         duration_ms: r.get(6)?,
                         error_message: r.get(7)?,
                         outputs_json: r.get(8)?,
+                        warnings_json: r.get(9)?,
                     })
                 },
             )

@@ -4,7 +4,7 @@ import React, { useEffect } from 'react';
 import { DialogRenderer } from '@/components/custom-ui/overlays/dialog/DialogRenderer';
 import { ThemeProvider } from './ThemeProvider';
 import { getLocalMachineInfo, isTauriRuntime } from '@/lib/platform/filePickerStrategy';
-import { customInstance } from '@/lib/api-client';
+import { customInstance, setCachedMachineKey } from '@/lib/api-client';
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
@@ -14,12 +14,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const info = await getLocalMachineInfo();
         if (cancelled || !info.hardwareFingerprint) return;
+        const effectiveMachineKey =
+          info.hardwareFingerprint?.trim() || info.machineKey?.trim() || 'local-workstation';
+        setCachedMachineKey(effectiveMachineKey);
         await customInstance({
           url: '/api/runners/check-in',
           method: 'POST',
           data: {
             hardwareFingerprint: info.hardwareFingerprint,
-            machineKey: info.machineKey || info.hardwareFingerprint,
+            machineKey: effectiveMachineKey,
             name: info.hostname || 'Desktop Workstation',
             osPlatform: navigator.platform || 'Windows',
             appVersion: '0.1.0',

@@ -883,17 +883,38 @@ fn build_component_palette_items_with_snapshots(
                 .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         });
 
-        let component_name = parsed_snap
+        let strip_yaml_ext = |s: &str| -> String {
+            let trimmed = s.trim();
+            for suffix in [
+                ".component.yaml",
+                ".component.yml",
+                ".pipeline.yaml",
+                ".pipeline.yml",
+                ".yaml",
+                ".yml",
+            ] {
+                if trimmed.len() > suffix.len()
+                    && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+                {
+                    return trimmed[..trimmed.len() - suffix.len()].trim().to_string();
+                }
+            }
+            trimmed.to_string()
+        };
+
+        let component_name = parsed_yaml
             .as_ref()
             .and_then(|v| v.get("name").and_then(|n| n.as_str()))
+            .map(&strip_yaml_ext)
+            .filter(|s| !s.is_empty())
             .or_else(|| {
-                parsed_yaml
+                parsed_snap
                     .as_ref()
                     .and_then(|v| v.get("name").and_then(|n| n.as_str()))
+                    .map(&strip_yaml_ext)
+                    .filter(|s| !s.is_empty())
             })
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(slug)
-            .to_string();
+            .unwrap_or_else(|| slug.to_string());
 
         let executor = infer_component_executor(parsed_yaml.as_ref(), parsed_snap.as_ref());
 
